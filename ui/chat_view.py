@@ -295,6 +295,28 @@ class ChatView(QScrollArea):
             self._layout.addWidget(widget)
         self._scroll_to_bottom()
 
+    def remove_tool_widget(self, widget: QWidget | None) -> QWidget | None:
+        """도구 호출이 담긴 어시스턴트 채팅 전체를 화면에서 제거한다.
+
+        위젯이 속한 AssistantMessage 컨테이너(텍스트+도구들)를 통째로 지운다.
+        위젯이 없으면 현재 스트리밍 컨테이너를 제거한다. 제거한 위젯을 반환한다.
+        """
+        target: QWidget | None = widget
+        if target is not None and isinstance(target.parent(), AssistantMessage):
+            target = target.parent()
+        if target is None:
+            target = self._current
+        if target is None:
+            return None
+        if target is self._current:
+            self._current = None
+        owner = target.parentWidget()
+        layout = owner.layout() if owner is not None else None
+        if layout is not None:
+            layout.removeWidget(target)
+        target.deleteLater()
+        return target
+
     def clear(self) -> None:
         while self._layout.count():
             item = self._layout.takeAt(0)

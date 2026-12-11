@@ -10,6 +10,7 @@ import json
 import os
 import subprocess
 import threading
+import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -153,7 +154,30 @@ class MCPClient:
     def _notify(self, method: str, params: dict[str, Any]) -> None:
         self._send({"jsonrpc": "2.0", "method": method, "params": params})
 
-    def request(self, method: str, params: dict[str, Any] | None = None, timeout: float = DEFAULT_REQUEST_TIMEOUT) -> Any:
+    @staticmethod
+    def _wait_for_response(
+        event: threading.Event,
+        timeout: float,
+        cancel_event: threading.Event | None,
+        method: str,
+    ) -> bool:
+        """응답을 기다리되 취소 이벤트가 오면 즉시 중단한다. 시간 초과 시 False."""
+        deadline = time.monotonic() + timeout
+        while True:
+            if event.wait(0.05):
+                return True
+            if cancel_event is not None and cancel_event.is_set():
+                raise MCPError("[중단됨] 사용자가 실행을 중단했습니다.")
+            if time.monotonic() >= deadline:
+                return False
+
+    def request(
+        self,
+        method: str,
+        params: dict[str, Any] | None = None,
+        timeout: float = DEFAULT_REQUEST_TIMEOUT,
+        cancel_event: threading.Event | None = None,
+    ) -> Any:
         with self._lock:
             self._next_id += 1
             request_id = self._next_id
@@ -165,7 +189,13 @@ class MCPClient:
             with self._lock:
                 self._pending.pop(request_id, None)
             raise
-        if not event.wait(timeout):
+        try:
+            arrived = self._wait_for_response(event, timeout, cancel_event, method)
+        except MCPError:
+            with self._lock:
+                self._pending.pop(request_id, None)
+            raise
+        if not arrived:
             with self._lock:
                 self._pending.pop(request_id, None)
             raise MCPError(f"응답 시간 초과: {method}")
@@ -315,8 +345,16 @@ class MCPClient:
             return []
         return [item for item in (result or {}).get("prompts") or [] if isinstance(item, dict)]
 
-    def call_tool(self, name: str, arguments: dict[str, Any], timeout: float = 300.0) -> str:
-        result = self.request("tools/call", {"name": name, "arguments": arguments}, timeout=timeout)
+    def call_tool(
+        self,
+        name: str,
+        arguments: dict[str, Any],
+        timeout: float = 300.0,
+        cancel_event: threading.Event | None = None,
+    ) -> str:
+        result = self.request(
+            "tools/call", {"name": name, "arguments": arguments}, timeout=timeout, cancel_event=cancel_event
+        )
         return format_tool_result(result)
 
 

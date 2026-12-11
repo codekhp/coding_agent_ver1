@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import threading
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -88,7 +89,12 @@ class ToolRegistry:
         if not isinstance(args, dict):
             raise UnknownToolError(f"도구 인자는 객체여야 합니다: {name}")
         if cancel_event is not None and self.supports_cancellation(name):
-            args = {**args, "cancel_event": cancel_event}
+            return self._run_handler(tool, name, {**args, "cancel_event": cancel_event})
+        if cancel_event is not None:
+            return self._call_with_cancellation_fallback(tool, name, args, cancel_event)
+        return self._run_handler(tool, name, args)
+
+    def _run_handler(self, tool: Tool, name: str, args: dict[str, Any]) -> str:
         try:
             result = tool.handler(**args)
         except TypeError as exc:
@@ -101,3 +107,29 @@ class ToolRegistry:
         if len(text) > self.max_result_chars:
             text = text[: self.max_result_chars] + "\n...[결과가 잘렸습니다]"
         return text
+
+    def _call_with_cancellation_fallback(
+        self, tool: Tool, name: str, args: dict[str, Any], cancel_event: Any
+    ) -> str:
+        """취소 이벤트를 받지 않는 도구를 데몬 스레드에서 실행해 중단을 즉시 반영한다.
+
+        취소되면 스레드는 백그라운드에서 계속되지만 결과는 버려지고 호출 측은
+        바로 반환하므로, 도구 실행 대기 상태에서 중단 버튼이 즉시 동작한다.
+        """
+        box: dict[str, Any] = {}
+
+        def target() -> None:
+            try:
+                box["result"] = self._run_handler(tool, name, args)
+            except Exception as exc:
+                box["error"] = exc
+
+        thread = threading.Thread(target=target, name=f"tool-{name}", daemon=True)
+        thread.start()
+        while thread.is_alive():
+            thread.join(0.05)
+            if cancel_event.is_set():
+                return "[중단됨] 사용자가 실행을 중단했습니다."
+        if "error" in box:
+            raise box["error"]
+        return box.get("result", "")

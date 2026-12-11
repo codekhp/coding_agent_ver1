@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -85,28 +86,70 @@ class ShellTool:
         except OSError as exc:
             return f"오류: 명령을 실행할 수 없습니다: {exc}"
 
+        stdout_chunks: list[str] = []
+        stderr_chunks: list[str] = []
+
+        def drain(stream: Any, sink: list[str]) -> None:
+            """출력 파이프를 계속 비워 자식 프로세스의 쓰기 블로킹(데드락)을 방지한다."""
+            total = 0
+            try:
+                for line in stream:
+                    if total <= MAX_OUTPUT_CHARS * 4:
+                        sink.append(line)
+                        total += len(line)
+            except (OSError, ValueError):
+                pass
+
+        readers = [
+            threading.Thread(target=drain, args=(process.stdout, stdout_chunks), daemon=True),
+            threading.Thread(target=drain, args=(process.stderr, stderr_chunks), daemon=True),
+        ]
+        for reader in readers:
+            reader.start()
+
+        cancelled = False
+        timed_out = False
         while True:
             if cancel_event is not None and cancel_event.is_set():
-                self._kill_process(process)
-                return f"[중단됨] 사용자가 실행을 중단했습니다: {command}"
+                cancelled = True
+                break
             try:
                 process.wait(timeout=0.2)
                 break
             except subprocess.TimeoutExpired:
                 pass
             if time.monotonic() >= deadline:
-                self._kill_process(process)
-                return f"[시간 초과] 명령이 {timeout}초 안에 끝나지 않았습니다: {command}"
+                timed_out = True
+                break
 
-        try:
-            stdout = process.stdout.read() or ""
-            stderr = process.stderr.read() or ""
-        finally:
+        if cancelled:
+            self._kill_process(process)
+            return f"[중단됨] 사용자가 실행을 중단했습니다: {command}"
+        if timed_out:
+            self._kill_process(process)
+            return f"[시간 초과] 명령이 {timeout}초 안에 끝나지 않았습니다: {command}"
+
+        # 자식 종료 후 합류하되, 파이프를 물려받은 손자 프로세스가 있어도
+        # 무한 대기하지 않고 취소 이벤트도 계속 확인한다.
+        join_deadline = time.monotonic() + 2.0
+        for reader in readers:
+            while reader.is_alive():
+                remaining = join_deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                reader.join(timeout=min(0.1, remaining))
+                if cancel_event is not None and cancel_event.is_set():
+                    return f"[중단됨] 사용자가 실행을 중단했습니다: {command}"
+        for reader, stream in zip(readers, (process.stdout, process.stderr), strict=True):
+            if reader.is_alive():
+                continue  # 파이프를 쥔 손자 프로세스 때문에 막힌 리더는 데몬으로 방치
             try:
-                process.stdout.close()
-                process.stderr.close()
+                stream.close()
             except Exception:
                 pass
+
+        stdout = "".join(stdout_chunks)
+        stderr = "".join(stderr_chunks)
         if len(stdout) > MAX_OUTPUT_CHARS:
             stdout = stdout[:MAX_OUTPUT_CHARS] + "\n...[stdout 잘림]"
         if len(stderr) > MAX_OUTPUT_CHARS:
@@ -131,10 +174,11 @@ class ShellTool:
                     ["taskkill", "/F", "/T", "/PID", str(process.pid)],
                     capture_output=True,
                     check=False,
+                    timeout=10,
                 )
             else:
                 process.kill()
-        except OSError:
+        except (OSError, subprocess.TimeoutExpired):
             try:
                 process.kill()
             except OSError:

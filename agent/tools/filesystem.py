@@ -76,7 +76,7 @@ def create_filesystem_tools(workspace: Path, config: Config | None = None) -> li
         lines = content.count("\n") + 1
         return f"저장 완료: {path} ({lines}줄, {len(content)}자)"
 
-    def list_directory(path: str = ".", depth: int = 2) -> str:
+    def list_directory(path: str = ".", depth: int = 2, cancel_event=None) -> str:
         """디렉터리 구조를 깊이 제한적으로 표시합니다. depth=1이면 바로 아래 항목만 나열합니다."""
         try:
             target = safe_path(path, workspace)
@@ -90,6 +90,8 @@ def create_filesystem_tools(workspace: Path, config: Config | None = None) -> li
         base_depth = len(target.parts)
         try:
             for root, dirs, files in os.walk(target):
+                if cancel_event is not None and cancel_event.is_set():
+                    return "[중단됨] 사용자가 실행을 중단했습니다."
                 current = Path(root)
                 level = len(current.parts) - base_depth
                 if level >= depth:
@@ -109,7 +111,7 @@ def create_filesystem_tools(workspace: Path, config: Config | None = None) -> li
             return f"오류: 디렉터리를 읽을 수 없습니다: {exc}"
         return "\n".join(lines[:500])
 
-    def search_text(query: str, path: str = ".", glob: str = "*") -> str:
+    def search_text(query: str, path: str = ".", glob: str = "*", cancel_event=None) -> str:
         """작업 공간 내 텍스트 파일에서 정규식(또는 일반 문자열)을 검색하고 파일 경로와 줄 번호를 반환합니다."""
         if not query.strip():
             return "오류: 검색어가 비어 있습니다."
@@ -131,6 +133,8 @@ def create_filesystem_tools(workspace: Path, config: Config | None = None) -> li
             candidates = []
             try:
                 for root, dirs, files in os.walk(target):
+                    if cancel_event is not None and cancel_event.is_set():
+                        return "[중단됨] 사용자가 실행을 중단했습니다."
                     dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith("."))
                     for name in sorted(files):
                         if fnmatch.fnmatch(name, glob):
@@ -138,6 +142,8 @@ def create_filesystem_tools(workspace: Path, config: Config | None = None) -> li
             except OSError as exc:
                 return f"오류: 파일을 검색할 수 없습니다: {exc}"
         for file_path in candidates:
+            if cancel_event is not None and cancel_event.is_set():
+                return "[중단됨] 사용자가 실행을 중단했습니다."
             try:
                 if file_path.stat().st_size > 2_000_000:
                     continue

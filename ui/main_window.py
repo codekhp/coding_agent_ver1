@@ -420,8 +420,13 @@ class MainWindow(QMainWindow):
 
     def _on_tool_cancelled(self, call_id: str, duration: float) -> None:
         widget = self._tool_widgets.pop(call_id, None)
-        if widget is not None:
-            widget.set_cancelled(duration=duration)
+        removed = self.chat.remove_tool_widget(widget)
+        if removed is not None:
+            if self._assistant is removed:
+                self._assistant = None
+            for other_id, other in list(self._tool_widgets.items()):
+                if other is removed or removed.isAncestorOf(other):
+                    del self._tool_widgets[other_id]
 
     def _on_runner_error(self, message: str) -> None:
         self._set_status("오류 발생")

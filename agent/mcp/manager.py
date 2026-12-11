@@ -164,10 +164,12 @@ class MCPManager:
                 continue
 
             def make_handler(server_name: str, original_name: str, client: MCPClient):
-                def handler(**arguments: Any) -> str:
+                def handler(cancel_event: Any = None, **arguments: Any) -> str:
                     try:
-                        return client.call_tool(original_name, arguments)
+                        return client.call_tool(original_name, arguments, cancel_event=cancel_event)
                     except MCPError as exc:
+                        if str(exc).startswith("[중단됨]"):
+                            return "[중단됨] 사용자가 실행을 중단했습니다."
                         return f"오류: MCP 도구 실행 실패: {exc}"
                     except Exception as exc:
                         return f"오류: MCP 도구 실행 실패: {type(exc).__name__}: {exc}"
