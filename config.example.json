@@ -1,0 +1,55 @@
+{
+  "model": "meta/muse-ember-1.1:free",
+  "base_url": "https://openrouter.ai/api/v1",
+  "api_key": "",
+  "temperature": 0.0,
+  "max_tokens": 8192,
+  "max_iterations": 1000000,
+  "workspace": "C:\\CodingAgent",
+  "shell_auto_approve": true,
+  "mcp_servers": {
+    "sample": {
+      "command": "python",
+      "args": [
+        "sample_mcp/server.py"
+      ],
+      "env": {},
+      "cwd": "",
+      "enabled": true,
+      "description": "샘플 MCP 서버 (echo/add/reverse_text/get_current_time)"
+    },
+    "python": {
+      "command": "python",
+      "args": [
+        "python_mcp/server.py"
+      ],
+      "env": {},
+      "cwd": "",
+      "enabled": true,
+      "description": "Python 실행 MCP 서버 (run_python/run_python_file/get_python_info/list_installed_packages)"
+    },
+    "node": {
+      "command": "node",
+      "args": [
+        "node_mcp/server.js"
+      ],
+      "env": {},
+      "cwd": "",
+      "enabled": true,
+      "description": "Node.js 실행 MCP 서버 (run_node/run_node_file/get_node_info/list_installed_packages)"
+    },
+    "max_double": {
+      "command": "python",
+      "args": [
+        "max_double_mcp/server.py"
+      ],
+      "env": {},
+      "cwd": "",
+      "enabled": true,
+      "description": "두 수 중 큰 값에 2를 곱해 반환하는 MCP 서버 (double_max)"
+    }
+  },
+  "skills_dirs": [
+    "skills"
+  ]
+}

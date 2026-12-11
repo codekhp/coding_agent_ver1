@@ -1,0 +1,22 @@
+# Secrets / local config
+config.json
+.env
+.env.*
+!.env.example
+
+# Runtime data
+sessions/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Tooling / OS
+.pytest_cache/
+.mypy_cache/
+.idea/
+.vscode/
+*.log
+Thumbs.db
+Desktop.ini

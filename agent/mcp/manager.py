@@ -1,0 +1,353 @@
+"""MCP 서버 매니저: 서버 프로세스 수명주기와 도구 등록."""
+from __future__ import annotations
+
+import logging
+import re
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any
+
+from ..approvals import ApprovalService  # noqa: F401
+from ..config import Config, MCPServerConfig
+from ..tools.registry import Tool, ToolRegistry
+from .client import MCPClient, MCPError
+
+log = logging.getLogger(__name__)
+
+NAMESPACE_PREFIX = "mcp"
+TOOL_NAME_LIMIT = 64
+
+
+def _safe_tool_name(server: str, tool: str) -> str:
+    raw = f"{NAMESPACE_PREFIX}__{server}__{tool}"
+    cleaned = re.sub(r"[^A-Za-z0-9_\-]", "_", raw)
+    return cleaned[:TOOL_NAME_LIMIT]
+
+
+def _configs_differ(a: MCPServerConfig, b: MCPServerConfig) -> bool:
+    return (
+        a.command != b.command
+        or list(a.args) != list(b.args)
+        or dict(a.env) != dict(b.env)
+        or a.cwd != b.cwd
+        or a.enabled != b.enabled
+        or a.description != b.description
+    )
+
+
+class MCPServerState:
+    def __init__(self, name: str, config: MCPServerConfig) -> None:
+        self.name = name
+        self.config = config
+        self.client: MCPClient | None = None
+        self.tools: list[dict[str, Any]] = []
+        self.resources: list[Any] = []
+        self.prompts: list[dict[str, Any]] = []
+        self.state = "disabled"
+        self.error: str | None = None
+        self.registered_names: list[str] = []
+
+    @property
+    def tool_count(self) -> int:
+        return len(self.tools)
+
+    @property
+    def description(self) -> str:
+        return self.config.description
+
+    def status(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "state": self.state,
+            "tool_count": len(self.tools),
+            "tool_names": [str(t.get("name")) for t in self.tools if isinstance(t, dict) and t.get("name")],
+            "error": self.error,
+            "description": self.config.description,
+            "command": f"{self.config.command} {' '.join(self.config.args)}".strip(),
+        }
+
+
+class MCPManager:
+    def __init__(self, config: Config, workspace: Path | None = None) -> None:
+        self.config = config
+        self.workspace = Path(workspace).resolve() if workspace else None
+        self.registry: ToolRegistry | None = None
+        self._lock = threading.RLock()
+        self.servers: dict[str, MCPServerState] = {}
+        for name, server_config in config.mcp_servers.items():
+            if server_config.enabled and server_config.command:
+                state = MCPServerState(name, server_config)
+                self.servers[name] = state
+
+    def bind_registry(self, registry: ToolRegistry) -> None:
+        self.registry = registry
+
+    def __len__(self) -> int:
+        return len(self.servers)
+
+    def start_all(self) -> dict[str, dict[str, Any]]:
+        if not self.servers:
+            return []
+        with ThreadPoolExecutor(max_workers=len(self.servers), thread_name_prefix="mcp-start") as pool:
+            futures = {name: pool.submit(self._start_one, state) for name, state in self.servers.items()}
+            for name, future in futures.items():
+                try:
+                    future.result()
+                except Exception as exc:  # 각 서버 실패를 격리한다.
+                    log.warning("MCP 서버 시작 실패 (%s): %s", name, exc)
+        return self.status_list()
+
+    def _start_one(self, state: MCPServerState) -> None:
+        state.state = "starting"
+        state.error = None
+        cwd = state.config.cwd or (str(self.workspace) if self.workspace else None)
+        client = MCPClient(
+            command=state.config.command,
+            args=state.config.args,
+            env=state.config.env,
+            cwd=cwd,
+        )
+        try:
+            client.start()
+        except MCPError as exc:
+            state.state = "error"
+            state.error = str(exc)
+            client.close()
+            return
+        state.client = client
+        state.tools = list(client.tools)
+        try:
+            state.resources = client.list_resources()
+            state.prompts = client.list_prompts()
+        except Exception:
+            pass
+        state.state = "ready"
+
+    def status_list(self) -> list[dict[str, Any]]:
+        return [state.status() for state in self.servers.values()]
+
+    def register_tools(self, registry: ToolRegistry) -> int:
+        added = 0
+        for state in self.servers.values():
+            if state.state != "ready" or state.client is None:
+                continue
+            added += self._register_state_tools(state, registry)
+        return added
+
+    def refresh_tools(self, registry: ToolRegistry) -> int:
+        added = 0
+        for state in self.servers.values():
+            if state.state != "ready" or state.client is None:
+                continue
+            if getattr(state.client, "tools_dirty", False):
+                try:
+                    state.tools = list(state.client.refresh_tools())
+                except Exception as exc:
+                    state.error = f"도구 목록 갱신 실패: {exc}"
+                    log.warning("MCP 도구 목록 갱신 실패 (%s): %s", state.name, exc)
+                    continue
+                self._prune_state_tools(state, registry)
+            added += self._register_state_tools(state, registry)
+        return added
+
+    def _register_state_tools(self, state: MCPServerState, registry: ToolRegistry) -> int:
+        if state.state != "ready" or state.client is None:
+            return 0
+        added = 0
+        for tool in state.tools:
+            tool_name = str(tool.get("name") or "")
+            if not tool_name:
+                continue
+            namespaced = _safe_tool_name(state.name, tool_name)
+            if registry.get(namespaced) is not None:
+                continue
+
+            def make_handler(server_name: str, original_name: str, client: MCPClient):
+                def handler(**arguments: Any) -> str:
+                    try:
+                        return client.call_tool(original_name, arguments)
+                    except MCPError as exc:
+                        return f"오류: MCP 도구 실행 실패: {exc}"
+                    except Exception as exc:
+                        return f"오류: MCP 도구 실행 실패: {type(exc).__name__}: {exc}"
+
+                return handler
+
+            schema = tool.get("inputSchema")
+            if not isinstance(schema, dict):
+                schema = {"type": "object", "properties": {}}
+            schema.setdefault("type", "object")
+            registry.register(
+                Tool(
+                    name=namespaced,
+                    description=(tool.get("description") or f"{state.name} 서버의 {tool_name} 도구").strip(),
+                    parameters=schema,
+                    handler=make_handler(state.name, tool_name, state.client),
+                )
+            )
+            state.registered_names.append(namespaced)
+            added += 1
+        return added
+
+    # ---------------------------------------------------------- runtime ops
+
+    def _save_config(self) -> None:
+        try:
+            self.config.save()
+        except Exception as exc:  # 저장 실패가 실행을 막지 않는다.
+            log.warning("MCP 설정 저장 실패: %s", exc)
+
+    def get_state(self, name: str) -> MCPServerState | None:
+        return self.servers.get(name)
+
+    def add_server(self, name: str, server_config: MCPServerConfig) -> MCPServerState:
+        name = name.strip()
+        if not name:
+            raise ValueError("서버 이름이 비어 있습니다.")
+        if not server_config.command.strip():
+            raise ValueError("실행 명령이 비어 있습니다.")
+        with self._lock:
+            if name in self.servers or name in self.config.mcp_servers:
+                raise ValueError(f"이미 등록된 MCP 서버입니다: {name}")
+            state = MCPServerState(name, server_config)
+            self.servers[name] = state
+            self.config.mcp_servers[name] = server_config
+        self._save_config()
+        return state
+
+    def remove_server(self, name: str) -> bool:
+        with self._lock:
+            state = self.servers.pop(name, None)
+            self.config.mcp_servers.pop(name, None)
+        if state is None:
+            self._save_config()
+            return False
+        self._unregister_state_tools(state)
+        self._close_client(state)
+        self._save_config()
+        return True
+
+    def start_server(self, name: str) -> bool:
+        state = self.servers.get(name)
+        if state is None:
+            return False
+        self._unregister_state_tools(state)
+        self._close_client(state)
+        self._start_one(state)
+        if state.state == "ready" and self.registry is not None and state.client is not None:
+            self._register_state_tools(state, self.registry)
+        return state.state == "ready"
+
+    def stop_server(self, name: str) -> bool:
+        state = self.servers.get(name)
+        if state is None:
+            return False
+        self._unregister_state_tools(state)
+        self._close_client(state)
+        state.tools = []
+        state.resources = []
+        state.prompts = []
+        state.state = "stopped"
+        return True
+
+    def restart_server(self, name: str) -> bool:
+        if name not in self.servers:
+            return False
+        self.stop_server(name)
+        return self.start_server(name)
+
+    def reload_from_config(self, path: Path | None = None) -> dict[str, list[str]]:
+        """config.json을 다시 읽어 실행 중 서버 목록을 동기화한다.
+
+        새로 추가된 활성화 서버는 바로 시작하고, 사라진 서버는 중단·삭제하며,
+        설정이 바뀐 실행 중 서버는 재연결한다. 재시작 없이 적용된다.
+        """
+        fresh = self.config.load(path)
+        file_servers = fresh.mcp_servers
+        with self._lock:
+            tracked = set(self.servers)
+            desired = {
+                name
+                for name, cfg in file_servers.items()
+                if cfg.enabled and cfg.command.strip()
+            }
+            to_remove = tracked - desired
+            to_add = desired - tracked
+            to_check = tracked & desired
+
+        removed: list[str] = []
+        added: list[str] = []
+        restarted: list[str] = []
+        updated: list[str] = []
+
+        for name in sorted(to_remove):
+            self.remove_server(name)
+            removed.append(name)
+
+        for name in sorted(to_check):
+            state = self.servers.get(name)
+            if state is None:
+                continue
+            new_config = file_servers[name]
+            if not _configs_differ(state.config, new_config):
+                continue
+            was_ready = state.state == "ready"
+            state.config = new_config
+            with self._lock:
+                self.config.mcp_servers[name] = new_config
+            if was_ready and self.restart_server(name):
+                restarted.append(name)
+            else:
+                updated.append(name)
+
+        for name in sorted(to_add):
+            new_config = file_servers[name]
+            with self._lock:
+                self.config.mcp_servers[name] = new_config
+                if name not in self.servers:
+                    self.servers[name] = MCPServerState(name, new_config)
+            self.start_server(name)
+            added.append(name)
+
+        with self._lock:
+            self.config.mcp_servers = dict(file_servers)
+        self._save_config()
+        return {"added": added, "removed": removed, "restarted": restarted, "updated": updated}
+
+    def _close_client(self, state: MCPServerState) -> None:
+        if state.client is not None:
+            try:
+                state.client.close()
+            except Exception:
+                pass
+            state.client = None
+
+    def _unregister_state_tools(self, state: MCPServerState) -> None:
+        if self.registry is not None:
+            for tool_name in state.registered_names:
+                self.registry.unregister(tool_name)
+        state.registered_names.clear()
+
+    def _prune_state_tools(self, state: MCPServerState, registry: ToolRegistry) -> None:
+        desired = {
+            _safe_tool_name(state.name, str(tool.get("name") or ""))
+            for tool in state.tools
+            if tool.get("name")
+        }
+        kept: list[str] = []
+        for tool_name in state.registered_names:
+            if tool_name in desired:
+                kept.append(tool_name)
+            else:
+                registry.unregister(tool_name)
+        state.registered_names = kept
+
+    def shutdown(self) -> None:
+        for state in self.servers.values():
+            if state.client is not None:
+                try:
+                    state.client.close()
+                except Exception:
+                    pass
+        self.servers.clear()

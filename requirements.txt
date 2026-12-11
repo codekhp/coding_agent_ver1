@@ -1,0 +1,6 @@
+PyQt6==6.12.1
+duckdb==2.0.1
+matplotlib==3.10.9
+Pillow==12.2.0
+numpy==2.3.5
+markdown-it-py==4.0.0
