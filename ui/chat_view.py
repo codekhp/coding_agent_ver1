@@ -16,7 +16,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from ui.logo import StarburstLogo
+from ui.logo import LogoMark
 from ui.markdown import markdown_to_rich_text
 from ui.theme import COLOR
 
@@ -280,7 +280,7 @@ class ChatView(QScrollArea):
         layout.setSpacing(14)
         layout.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
 
-        logo = StarburstLogo(60)
+        logo = LogoMark(60)
         layout.addWidget(logo, 0, Qt.AlignmentFlag.AlignHCenter)
 
         greeting = QLabel("무엇을 도와드릴까요?")

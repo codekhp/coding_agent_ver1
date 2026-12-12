@@ -43,6 +43,7 @@ from agent.tools.shell import ShellTool
 from agent.tools.skills import create_load_skill_tool, create_skill_creator_tool
 from ui.approval_dialog import ApprovalDialog
 from ui.chat_view import AssistantMessage, ChatView, ToolCallWidget
+from ui.logo import logo_icon
 from ui.mcp_dialog import MCPDialog
 from ui.settings_dialog import SettingsDialog
 from ui.sidebar import Sidebar
@@ -56,6 +57,7 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("Coding Agent")
+        self.setWindowIcon(logo_icon())
         self.resize(1200, 800)
 
         self.config = Config.load()
@@ -711,6 +713,7 @@ if __name__ == "__main__":
     from ui.theme import apply_theme
 
     app = QApplication([])
+    app.setWindowIcon(logo_icon())
     apply_theme(app)
     window = MainWindow()
     window.show()

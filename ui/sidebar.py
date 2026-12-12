@@ -17,7 +17,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from ui.logo import StarburstLogo
+from ui.logo import LogoMark
 from ui.theme import COLOR
 
 if TYPE_CHECKING:
@@ -52,7 +52,7 @@ class Sidebar(QWidget):
         brand_row = QHBoxLayout()
         brand_row.setContentsMargins(6, 0, 0, 2)
         brand_row.setSpacing(8)
-        brand_row.addWidget(StarburstLogo(24))
+        brand_row.addWidget(LogoMark(24))
         brand = QLabel("Coding Agent")
         brand_font = QFont("Georgia")
         brand_font.setStyleHint(QFont.StyleHint.Serif)
