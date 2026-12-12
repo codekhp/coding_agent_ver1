@@ -5,7 +5,7 @@ config.json
 !.env.example
 
 # Runtime data
-sessions/
+/sessions/
 __pycache__/
 *.py[cod]
 *.egg-info/

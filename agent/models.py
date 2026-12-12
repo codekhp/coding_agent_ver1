@@ -44,6 +44,7 @@ class Message:
     tool_call_id: str | None = None
     name: str | None = None
     timestamp: str = ""
+    duration: float | None = None
 
     def to_api(self) -> dict[str, Any]:
         if self.role == "assistant":
@@ -91,5 +92,17 @@ class Message:
         return Message(role="assistant", content=content, tool_calls=tool_calls or [], timestamp=_now())
 
     @staticmethod
-    def tool_result(content: str, call_id: str, name: str = "") -> "Message":
-        return Message(role="tool", content=content, tool_call_id=call_id, name=name, timestamp=_now())
+    def tool_result(
+        content: str,
+        call_id: str,
+        name: str = "",
+        duration: float | None = None,
+    ) -> "Message":
+        return Message(
+            role="tool",
+            content=content,
+            tool_call_id=call_id,
+            name=name,
+            timestamp=_now(),
+            duration=duration,
+        )

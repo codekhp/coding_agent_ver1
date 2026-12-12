@@ -7,6 +7,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .workspace import workspace_key
+
 APP_NAME = "CodingAgent"
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config.json"
@@ -44,6 +46,7 @@ class Config:
     workspace: str = ""
     shell_auto_approve: bool = False
     mcp_servers: dict[str, MCPServerConfig] = field(default_factory=dict)
+    mcp_workspace_states: dict[str, dict[str, bool]] = field(default_factory=dict)
     skills_dirs: list[str] = field(default_factory=lambda: ["skills"])
 
     @classmethod
@@ -79,6 +82,14 @@ def _config_from_dict(raw: dict[str, Any]) -> Config:
                 if isinstance(entry, dict) and entry.get("command"):
                     servers[str(name)] = MCPServerConfig.from_dict(entry)
             config.mcp_servers = servers
+        elif key == "mcp_workspace_states" and isinstance(value, dict):
+            states: dict[str, dict[str, bool]] = {}
+            for workspace, mapping in value.items():
+                if isinstance(mapping, dict):
+                    states[workspace_key(workspace)] = {
+                        str(name): bool(flag) for name, flag in mapping.items()
+                    }
+            config.mcp_workspace_states = states
         elif key == "skills_dirs" and isinstance(value, list):
             config.skills_dirs = [str(v) for v in value]
         elif key in {"model", "base_url", "api_key", "temperature", "max_tokens", "max_iterations", "workspace", "shell_auto_approve"}:

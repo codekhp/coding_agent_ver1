@@ -22,7 +22,7 @@ from ui.theme import COLOR
 
 if TYPE_CHECKING:
     from agent.mcp.manager import MCPServerState
-    from agent.sessions.store import Session
+    from agent.sessions.store import SessionSummary
     from agent.skills import Skill
 
 _STATE_COLORS = {
@@ -40,6 +40,7 @@ class Sidebar(QWidget):
     skillSelected = pyqtSignal(str)
     renameRequested = pyqtSignal()
     deleteRequested = pyqtSignal()
+    mcpConnectionRequested = pyqtSignal(str, bool)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -94,10 +95,13 @@ class Sidebar(QWidget):
         layout.addWidget(self.mcp_label)
         self.mcp_list = QListWidget()
         self.mcp_list.setFixedHeight(132)
+        self.mcp_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.mcp_list.customContextMenuRequested.connect(self._show_mcp_menu)
         layout.addWidget(self.mcp_list)
 
         self._busy = False
         self._current_session: str | None = None
+        self._mcp_states: dict[str, "MCPServerState"] = {}
         self._suppress_selection = False
 
     @staticmethod
@@ -151,7 +155,7 @@ class Sidebar(QWidget):
         self.session_list.setEnabled(not busy)
         self.skill_list.setEnabled(not busy)
 
-    def set_sessions(self, sessions: list["Session"]) -> None:
+    def set_sessions(self, sessions: list["SessionSummary"]) -> None:
         current = self._current_session
         self._suppress_selection = True
         try:
@@ -161,7 +165,10 @@ class Sidebar(QWidget):
                 item = QListWidgetItem(session.title or "새 대화")
                 item.setData(Qt.ItemDataRole.UserRole, session.id)
                 item.setSizeHint(QSize(0, 34))
-                item.setToolTip(f"{len(session.messages)}개 메시지 · {session.updated_at}")
+                workspace = session.workspace or "작업공간 미지정"
+                item.setToolTip(
+                    f"{workspace}\n{session.message_count}개 메시지 · {session.updated_at}"
+                )
                 self.session_list.addItem(item)
                 if session.id == current:
                     self.session_list.setCurrentItem(item)
@@ -206,34 +213,70 @@ class Sidebar(QWidget):
 
     def set_mcp_servers(self, states: list["MCPServerState"]) -> None:
         self.mcp_list.clear()
+        self._mcp_states = {state.name: state for state in states}
         if not states:
             placeholder = QListWidgetItem("설정된 MCP 서버 없음")
             placeholder.setFlags(Qt.ItemFlag.NoItemFlags)
             placeholder.setForeground(QColor(COLOR["placeholder"]))
             self.mcp_list.addItem(placeholder)
             return
-        state_labels = {
-            "ready": "준비됨",
-            "starting": "시작 중",
-            "error": "오류",
-            "stopped": "중지됨",
-            "disabled": "비활성화",
-        }
         for state in states:
+            connected = bool(getattr(state, "connected", True))
+            if not connected:
+                status = "연결 안 됨"
+            elif state.state == "ready":
+                status = "연결됨"
+            elif state.state == "starting":
+                status = "연결 중"
+            elif state.state == "error":
+                status = "연결 실패"
+            else:
+                status = "연결 안 됨"
             text = f"●  {state.name}"
             item = QListWidgetItem(text)
-            item.setForeground(QColor(_STATE_COLORS.get(state.state, COLOR["muted"])))
+            color = _STATE_COLORS.get(state.state, COLOR["muted"]) if connected else COLOR["muted"]
+            item.setForeground(QColor(color))
             item.setSizeHint(QSize(0, 30))
             tool_names = ", ".join(
                 str(t.get("name")) for t in state.tools if isinstance(t, dict) and t.get("name")
             )
-            tooltip = f"상태: {state_labels.get(state.state, state.state)}"
+            tooltip = f"상태: {status}"
             if state.tool_count:
                 tooltip += f"\n도구 {state.tool_count}개"
             if tool_names:
                 tooltip += f"\n{tool_names}"
             if state.error:
                 tooltip += f"\n오류: {state.error}"
+            if connected:
+                action_label = "다시 연결 · 연결 끊기" if state.state == "error" else "연결 끊기"
+            else:
+                action_label = "연결"
+            tooltip += f"\n\n우클릭: {action_label}"
             item.setToolTip(tooltip)
             item.setData(Qt.ItemDataRole.UserRole, state.name)
             self.mcp_list.addItem(item)
+
+    def _show_mcp_menu(self, pos: QPoint) -> None:
+        item = self.mcp_list.itemAt(pos)
+        if item is None:
+            return
+        name = str(item.data(Qt.ItemDataRole.UserRole) or "")
+        state = self._mcp_states.get(name)
+        if not name or state is None:
+            return
+        connected = bool(getattr(state, "connected", True))
+        menu = QMenu(self)
+        if connected and state.state == "error":
+            actions = [("다시 연결", True), ("연결 끊기", False)]
+        elif connected:
+            actions = [("연결 끊기", False)]
+        else:
+            actions = [("연결", True)]
+        for label, desired in actions:
+            action = QAction(label, menu)
+            action.setEnabled(not self._busy)
+            action.triggered.connect(
+                lambda _checked=False, server=name, value=desired: self.mcpConnectionRequested.emit(server, value)
+            )
+            menu.addAction(action)
+        menu.exec(self.mcp_list.mapToGlobal(pos))

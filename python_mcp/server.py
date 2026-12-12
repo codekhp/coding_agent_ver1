@@ -42,6 +42,7 @@ MAX_OUTPUT_CHARS = 18000
 # 이 파일이 있는 python_mcp/ 의 상위 디렉터리(프로젝트 루트)를 사용합니다.
 WORKSPACE = Path(
     os.environ.get("PYTHON_MCP_WORKSPACE")
+    or os.environ.get("MCP_WORKSPACE")
     or Path(__file__).resolve().parent.parent
 ).resolve()
 

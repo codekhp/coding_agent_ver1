@@ -139,6 +139,7 @@ class SettingsDialog(QDialog):
             workspace=self.workspace_edit.text().strip(),
             shell_auto_approve=bool(self.auto_approve_combo.currentData()),
             mcp_servers=self.config.mcp_servers,
+            mcp_workspace_states=self.config.mcp_workspace_states,
             skills_dirs=self.config.skills_dirs,
         )
         if not config.base_url.startswith(("http://", "https://")):

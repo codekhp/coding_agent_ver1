@@ -218,11 +218,11 @@ class ToolCallWidget(QFrame):
         self._toggle_button.setText("▾")
 
     def set_result(self, result: str, is_error: bool = False, duration: float | None = None) -> None:
-        elapsed = self._stop_timer()
+        self._stop_timer()
         self.result_edit.setPlainText(result)
-        seconds = duration if duration is not None else elapsed
+        suffix = f" · {self._format_duration(duration)}" if duration is not None else ""
         if is_error:
-            self._status_label.setText(f"오류 · {self._format_duration(seconds)}")
+            self._status_label.setText(f"오류{suffix}")
             self._status_label.setStyleSheet(f"color: {COLOR['error']}; font-size: 11px;")
             self.result_edit.setStyleSheet(
                 "QTextEdit { background-color: #FBEFEA; border: 1px solid #EBC7B9;"
@@ -230,7 +230,7 @@ class ToolCallWidget(QFrame):
             )
             self._open_details()
         else:
-            self._status_label.setText(f"완료 · {self._format_duration(seconds)}")
+            self._status_label.setText(f"완료{suffix}")
             self._status_label.setStyleSheet(f"color: {COLOR['muted']}; font-size: 11px;")
 
     def set_cancelled(

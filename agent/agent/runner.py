@@ -168,7 +168,7 @@ class AgentRunner(QObject):
                     trim_pending_tool_calls()
                     self.tool_cancelled.emit(call.id, duration)
                     break
-                result_message = Message.tool_result(result, call.id, call.name)
+                result_message = Message.tool_result(result, call.id, call.name, duration=duration)
                 session.messages.append(result_message)
                 messages.append(result_message)
                 if self.store is not None:

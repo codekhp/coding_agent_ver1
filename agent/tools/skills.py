@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 from typing import Callable
 
+from ..config import PROJECT_ROOT
 from ..skills import NAME_RE, Skill, find_skill, load_skill_body, load_skills
 from .registry import Tool
 
@@ -19,7 +20,7 @@ def _normalize_skill_name(raw: str) -> str:
 def _skill_base(skills_dirs: list[Path], workspace: Path) -> Path:
     if skills_dirs:
         return Path(skills_dirs[0]).expanduser().resolve()
-    return (Path(workspace).expanduser().resolve() / "skills")
+    return (PROJECT_ROOT / "skills").resolve()
 
 
 def _bundle_summary(directory: Path, files: list[Path]) -> str:

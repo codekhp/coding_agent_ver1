@@ -38,7 +38,7 @@ const MAX_OUTPUT_CHARS = 18000;
 // 작업 공간: 환경 변수 NODE_MCP_WORKSPACE가 있으면 그 경로, 없으면
 // 이 파일이 있는 node_mcp/ 의 상위 디렉터리(프로젝트 루트)를 사용합니다.
 const WORKSPACE = path.resolve(
-  process.env.NODE_MCP_WORKSPACE || path.join(__dirname, '..')
+  process.env.NODE_MCP_WORKSPACE || process.env.MCP_WORKSPACE || path.join(__dirname, '..')
 );
 
 const TOOLS = [

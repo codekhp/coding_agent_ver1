@@ -61,8 +61,9 @@ class MainWindow(QMainWindow):
         self.resize(1200, 800)
 
         self.config = Config.load()
-        self.workspace = Path(self.config.workspace or Path(__file__).resolve().parents[1]).resolve()
-        self.sessions_root = Path(__file__).resolve().parents[1] / "sessions"
+        self.app_root = Path(__file__).resolve().parents[1]
+        self.workspace = Path(self.config.workspace or self.app_root).resolve()
+        self.sessions_root = self.app_root / "sessions"
 
         self._worker_thread: QThread | None = None
         self._runner = None
@@ -273,6 +274,7 @@ class MainWindow(QMainWindow):
         self.sidebar.skillSelected.connect(self._insert_skill_reference)
         self.sidebar.renameRequested.connect(self._rename_session)
         self.sidebar.deleteRequested.connect(self._delete_session)
+        self.sidebar.mcpConnectionRequested.connect(self._toggle_mcp_connection)
 
     # --------------------------------------------------------------- helpers
 
@@ -281,10 +283,10 @@ class MainWindow(QMainWindow):
         for raw in self.config.skills_dirs:
             path = Path(raw).expanduser()
             if not path.is_absolute():
-                path = self.workspace / path
+                path = self.app_root / path
             directories.append(path.resolve())
         if not directories:
-            directories.append((self.workspace / "skills").resolve())
+            directories.append((self.app_root / "skills").resolve())
         return directories
 
     def _load_skills(self) -> list[Skill]:
@@ -300,7 +302,7 @@ class MainWindow(QMainWindow):
             registry.register(tool)
         skill_dirs = self._skill_dirs()
         registry.register(create_load_skill_tool(skill_dirs))
-        registry.register(create_skill_creator_tool(skill_dirs, self.workspace))
+        registry.register(create_skill_creator_tool(skill_dirs, self.app_root))
         shell_tool = ShellTool(
             self.workspace,
             approval=self.approval,
@@ -334,9 +336,11 @@ class MainWindow(QMainWindow):
         return registry
 
     def _initial_session(self) -> Session:
-        sessions = self.store.list()
-        if sessions:
-            return sessions[0]
+        summaries = self.store.summaries(workspace=self.workspace)
+        if summaries:
+            session = self.store.load(summaries[0].id)
+            if session is not None:
+                return session
         return self.store.create(model=self.config.model, workspace=str(self.workspace))
 
     def _system_prompt(self) -> str:
@@ -371,6 +375,23 @@ class MainWindow(QMainWindow):
     def _refresh_mcp_sidebar(self) -> None:
         self.sidebar.set_mcp_servers(list(self.mcp.servers.values()))
 
+    def _toggle_mcp_connection(self, name: str, connect: bool) -> None:
+        if self._busy:
+            self._set_status("에이전트 실행 중에는 MCP 연결을 변경할 수 없습니다.")
+            return
+        state = self.mcp.get_state(name)
+        if state is None:
+            return
+        ok = self.mcp.set_connected(name, connect)
+        self._refresh_mcp_sidebar()
+        if connect:
+            if ok:
+                self._set_status(f"MCP '{name}' 연결됨 · 도구 {state.tool_count}개")
+            else:
+                self._set_status(f"MCP '{name}' 연결 실패: {state.error or state.state}")
+        else:
+            self._set_status(f"MCP '{name}' 연결을 끊었습니다.")
+
     def _refresh_mcp_tools(self) -> int:
         mcp = getattr(self, "mcp", None)
         if mcp is None:
@@ -402,7 +423,7 @@ class MainWindow(QMainWindow):
         self._tool_widgets.clear()
         self._render_history(session)
         self.session_title_label.setText(session.title or "새 대화")
-        self.sidebar.set_sessions(self.store.list())
+        self.sidebar.set_sessions(self.store.summaries(workspace=self.workspace))
         self._select_sidebar_session(session.id)
         self._set_status("준비됨")
 
@@ -435,7 +456,7 @@ class MainWindow(QMainWindow):
                 is_error = message.content.startswith(
                     ("오류:", "도구 실행 중 오류:", "[시간 초과]", "[중단됨]")
                 )
-                widget.set_result(message.content, is_error)
+                widget.set_result(message.content, is_error, message.duration)
         self.chat.reset_assistant()
 
     # -------------------------------------------------------------- actions
@@ -544,7 +565,7 @@ class MainWindow(QMainWindow):
         if self._worker_thread is not None and self._worker_thread.isRunning():
             self._worker_thread.quit()
         self.session_title_label.setText(self.session.title or "새 대화")
-        self.sidebar.set_sessions(self.store.list())
+        self.sidebar.set_sessions(self.store.summaries(workspace=self.workspace))
         self._refresh_skills()
 
     def _on_thread_finished(self) -> None:
@@ -599,7 +620,7 @@ class MainWindow(QMainWindow):
                 self.session.title = new_title
                 self.session.title_manual = True
                 self.session_title_label.setText(new_title)
-            self.sidebar.set_sessions(self.store.list())
+            self.sidebar.set_sessions(self.store.summaries(workspace=self.workspace))
 
     def _delete_session(self) -> None:
         session_id = self.sidebar.selected_session_id()
@@ -622,7 +643,7 @@ class MainWindow(QMainWindow):
             )
             self._activate_session(replacement)
         else:
-            self.sidebar.set_sessions(self.store.list())
+            self.sidebar.set_sessions(self.store.summaries(workspace=self.workspace))
             self._set_status("세션을 삭제했습니다.")
 
     def _insert_skill_reference(self, name: str) -> None:
@@ -644,20 +665,51 @@ class MainWindow(QMainWindow):
         self.auto_approve_combo.setCurrentIndex(1 if self.config.shell_auto_approve else 0)
         self.auto_approve_combo.blockSignals(False)
 
+    def _switch_workspace(self, new_workspace: Path) -> None:
+        """작업 공간과 그에 종속된 모든 실행 상태를 즉시 교체한다."""
+        if new_workspace == self.workspace:
+            return
+        old_mcp = getattr(self, "mcp", None)
+        if old_mcp is not None:
+            try:
+                old_mcp.shutdown()
+            except Exception:
+                pass
+        self.workspace = new_workspace
+        self._skills = self._load_skills()
+        self.sidebar.set_skills(self._skills)
+        self.mcp = MCPManager(self.config, new_workspace)
+        self.mcp.bind_registry(self.registry)
+        self.registry = self._create_registry()
+        self.mcp.bind_registry(self.registry)
+        self.sidebar.set_mcp_servers(list(self.mcp.servers.values()))
+        if len(self.mcp):
+            threading.Thread(
+                target=self._start_mcp_servers,
+                name="mcp-start",
+                daemon=True,
+            ).start()
+        self._set_status(f"작업 공간을 {new_workspace}로 변경했습니다.")
+        self.sidebar.set_sessions(self.store.summaries(workspace=self.workspace))
+        if self.session.id not in [s.id for s in self.store.summaries(workspace=self.workspace)]:
+            # workspace에 속한 세션이 없으면 첫 세션 활성화
+            first = self.store.summaries(workspace=self.workspace)[0] if self.store.summaries(workspace=self.workspace) else None
+            if first:
+                self._activate_session(self.store.load(first.id))
+
     def _open_settings(self) -> None:
         dialog = SettingsDialog(self.config, self)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self.config = dialog.config
+            mcp = getattr(self, "mcp", None)
+            if mcp is not None:
+                mcp.config = self.config
             self.approval.set_auto_approve(dialog.config.shell_auto_approve)
             self._sync_auto_approve_combo()
             new_workspace = Path(
                 self.config.workspace or Path(__file__).resolve().parents[1]
             ).resolve()
-            if new_workspace != self.workspace:
-                self.workspace = new_workspace
-                self._skills = self._load_skills()
-                self.registry = self._create_registry()
-                self.sidebar.set_skills(self._skills)
+            self._switch_workspace(new_workspace)
             self._set_status("설정을 저장했습니다.")
 
     def _on_prompt_key_press(self, event) -> None:
