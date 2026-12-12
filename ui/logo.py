@@ -7,17 +7,20 @@ from PyQt6.QtCore import QRectF, Qt
 from PyQt6.QtGui import QIcon, QPainter, QPixmap
 from PyQt6.QtWidgets import QWidget
 
-_ASSET_PATH = Path(__file__).resolve().parent / "assets" / "logo.png"
+_MARK_PATH = Path(__file__).resolve().parent / "assets" / "logo.png"
+_ICON_PATH = Path(__file__).resolve().parent / "assets" / "app_icon.png"
 
 
 def logo_pixmap() -> QPixmap:
-    return QPixmap(str(_ASSET_PATH))
+    return QPixmap(str(_MARK_PATH))
 
 
 def logo_icon() -> QIcon:
     """타이틀바·작업표시줄용 멀티 해상도 아이콘."""
     icon = QIcon()
-    source = logo_pixmap()
+    source = QPixmap(str(_ICON_PATH))
+    if source.isNull():
+        source = logo_pixmap()
     if source.isNull():
         return icon
     for size in (16, 24, 32, 48, 64, 128, 256):
