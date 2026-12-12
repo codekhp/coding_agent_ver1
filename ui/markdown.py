@@ -10,39 +10,39 @@ from markdown_it import MarkdownIt
 _MD = MarkdownIt("commonmark", {"linkify": True})
 _MD.enable("table")
 
-_CODE_BG = "#0F172A"
-_CODE_FG = "#E2E8F0"
+_CODE_BG = "#262624"
+_CODE_FG = "#E9E6DD"
 
 _ASSISTANT_PALETTE = {
-    "body": "#1E293B",
-    "strong": "#0F172A",
-    "h1": "#4338CA",
-    "h2": "#6D28D9",
-    "h3": "#0369A1",
-    "h4": "#047857",
-    "link": "#2563EB",
-    "code_fg": "#BE123C",
-    "code_bg": "#FFE4E6",
-    "quote_fg": "#3730A3",
-    "quote_bg": "#EEF2FF",
-    "quote_border": "#6366F1",
-    "hr": "#C7D2FE",
+    "body": "#1F1E1D",
+    "strong": "#141312",
+    "h1": "#1F1E1D",
+    "h2": "#1F1E1D",
+    "h3": "#1F1E1D",
+    "h4": "#1F1E1D",
+    "link": "#A8542F",
+    "code_fg": "#8A3F27",
+    "code_bg": "#EFEBE0",
+    "quote_fg": "#4A463C",
+    "quote_bg": "#F0EDE3",
+    "quote_border": "#D97757",
+    "hr": "#E1DDD1",
 }
 
 _USER_PALETTE = {
-    "body": "#312E81",
-    "strong": "#1E1B4B",
-    "h1": "#4338CA",
-    "h2": "#6D28D9",
-    "h3": "#075985",
-    "h4": "#065F46",
-    "link": "#1D4ED8",
-    "code_fg": "#BE123C",
-    "code_bg": "#FFFFFF",
-    "quote_fg": "#3730A3",
-    "quote_bg": "#C7D2FE",
-    "quote_border": "#4338CA",
-    "hr": "#A5B4FC",
+    "body": "#1F1E1D",
+    "strong": "#141312",
+    "h1": "#1F1E1D",
+    "h2": "#1F1E1D",
+    "h3": "#1F1E1D",
+    "h4": "#1F1E1D",
+    "link": "#A8542F",
+    "code_fg": "#8A3F27",
+    "code_bg": "#F5F2E9",
+    "quote_fg": "#4A463C",
+    "quote_bg": "#F0EDE3",
+    "quote_border": "#C98A6E",
+    "hr": "#D8D3C5",
 }
 
 _KEYWORDS = frozenset(
@@ -72,16 +72,16 @@ def _highlight_code(code: str) -> str:
         kind = match.lastgroup
         esc = escape(text)
         if kind == "comment":
-            out.append(f'<span style="color:#A5B4FC; font-style:italic;">{esc}</span>')
+            out.append(f'<span style="color:#8F8A7C; font-style:italic;">{esc}</span>')
         elif kind == "string":
-            out.append(f'<span style="color:#FDE68A;">{esc}</span>')
+            out.append(f'<span style="color:#A9C48E;">{esc}</span>')
         elif kind == "number":
-            out.append(f'<span style="color:#FDBA74;">{esc}</span>')
+            out.append(f'<span style="color:#E3AD7F;">{esc}</span>')
         elif kind == "name":
             if text in _KEYWORDS:
-                out.append(f'<span style="color:#F472B6; font-weight:600;">{esc}</span>')
+                out.append(f'<span style="color:#E08D6F; font-weight:600;">{esc}</span>')
             elif match.end() < len(code) and code[match.end()] == "(":
-                out.append(f'<span style="color:#7DD3FC;">{esc}</span>')
+                out.append(f'<span style="color:#A9C7D4;">{esc}</span>')
             else:
                 out.append(esc)
         pos = match.end()
@@ -164,22 +164,22 @@ def _post_process_html(html: str, pal: dict[str, str]) -> str:
 
     html = re.sub(
         r"<table[^>]*>",
-        '<table border="1" cellspacing="0" cellpadding="5" style="border: 1px solid #CBD5E1; margin: 10px 0;">',
+        '<table border="1" cellspacing="0" cellpadding="5" style="border: 1px solid #DCD8CB; margin: 10px 0;">',
         html,
         flags=re.IGNORECASE,
     )
     html = re.sub(
         r"<th(?=[\s>])([^>]*)>",
         lambda m: (
-            f'<th style="font-weight: 700; background-color: #E2E8F0; color: {pal["strong"]}; '
-            f'padding: 4px 8px; border: 1px solid #CBD5E1;{_cell_align(m.group(1))}">'
+            f'<th style="font-weight: 700; background-color: #EFEBE0; color: {pal["strong"]}; '
+            f'padding: 4px 8px; border: 1px solid #DCD8CB;{_cell_align(m.group(1))}">'
         ),
         html,
         flags=re.IGNORECASE,
     )
     html = re.sub(
         r"<td([^>]*)>",
-        lambda m: f'<td style="padding: 4px 8px; border: 1px solid #CBD5E1;{_cell_align(m.group(1))}">',
+        lambda m: f'<td style="padding: 4px 8px; border: 1px solid #DCD8CB;{_cell_align(m.group(1))}">',
         html,
         flags=re.IGNORECASE,
     )
@@ -260,6 +260,6 @@ def markdown_to_rich_text(md: str, *, variant: str = "assistant") -> str:
         flags=re.IGNORECASE,
     )
     return (
-        f'<div style="font-family: \'Malgun Gothic\', \'Segoe UI\', sans-serif; '
-        f'line-height: 1.55; color: {pal["body"]};">{html}</div>'
+        f'<div style="font-family: \'Segoe UI\', \'Malgun Gothic\', sans-serif; '
+        f'line-height: 1.6; color: {pal["body"]};">{html}</div>'
     )

@@ -31,10 +31,17 @@ class SettingsDialog(QDialog):
         self.setWindowTitle("설정")
         self.setMinimumWidth(580)
         layout = QVBoxLayout(self)
-        layout.setSpacing(12)
+        layout.setContentsMargins(24, 22, 24, 20)
+        layout.setSpacing(14)
+
+        title = QLabel("설정")
+        title.setStyleSheet("font-size: 18px; font-weight: 600;")
+        layout.addWidget(title)
 
         form = QFormLayout()
-        form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
+        form.setHorizontalSpacing(16)
+        form.setVerticalSpacing(10)
 
         self.model_edit = QLineEdit(self.config.model)
         self.base_url_edit = QLineEdit(self.config.base_url)
@@ -62,23 +69,36 @@ class SettingsDialog(QDialog):
         self.auto_approve_combo.addItem("매번 묻기 (승인 다이얼로그 표시)", False)
         self.auto_approve_combo.addItem("항상 자동 승인 (묻지 않고 모두 실행)", True)
         self.auto_approve_combo.setCurrentIndex(1 if self.config.shell_auto_approve else 0)
-        form.addRow(QLabel("셸 명령 실행 승인"), self.auto_approve_combo)
+        auto_row = QHBoxLayout()
+        auto_row.setContentsMargins(0, 0, 0, 0)
+        auto_row.setSpacing(6)
+        auto_row.addWidget(self.auto_approve_combo, 1)
+        auto_arrow = QLabel("▾")
+        auto_arrow.setStyleSheet("color: #8D897C; font-size: 11px;")
+        auto_row.addWidget(auto_arrow)
+        form.addRow(QLabel("셸 명령 실행 승인"), auto_row)
         layout.addLayout(form)
 
         self.status_label = QLabel()
         self.status_label.setWordWrap(True)
+        self.status_label.setStyleSheet("color: #6B6860;")
         layout.addWidget(self.status_label)
 
+        self.test_button = QPushButton("연결 테스트")
+        self.test_button.clicked.connect(self._test_connection)
+        test_row = QHBoxLayout()
+        test_row.addWidget(self.test_button)
+        test_row.addStretch(1)
+        layout.addLayout(test_row)
+
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
-        buttons.button(QDialogButtonBox.StandardButton.Save).setText("저장")
+        save_button = buttons.button(QDialogButtonBox.StandardButton.Save)
+        save_button.setText("저장")
+        save_button.setProperty("variant", "primary")
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("취소")
         buttons.accepted.connect(self._on_save)
         buttons.rejected.connect(self._cancel)
         layout.addWidget(buttons)
-
-        self.test_button = QPushButton("연결 테스트")
-        self.test_button.clicked.connect(self._test_connection)
-        layout.addWidget(self.test_button)
 
     def _browse_workspace(self) -> None:
         path = QFileDialog.getExistingDirectory(

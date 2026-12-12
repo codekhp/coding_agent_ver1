@@ -48,6 +48,12 @@ class MCPDialog(QDialog):
         self._thread: threading.Thread | None = None
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 16)
+        layout.setSpacing(8)
+
+        title = QLabel("MCP 서버 관리")
+        title.setStyleSheet("font-size: 18px; font-weight: 600;")
+        layout.addWidget(title)
 
         layout.addWidget(QLabel("등록된 MCP 서버"))
         self.server_list = QListWidget()
@@ -87,6 +93,7 @@ class MCPDialog(QDialog):
         layout.addWidget(form_title)
 
         form = QFormLayout()
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
         self.name_edit = QLineEdit()
         form.addRow("이름", self.name_edit)
         self.command_edit = QLineEdit()
@@ -103,11 +110,16 @@ class MCPDialog(QDialog):
         layout.addLayout(form)
 
         self.add_button = QPushButton("서버 추가")
+        self.add_button.setProperty("variant", "primary")
+        self.add_button.setMaximumWidth(160)
         self.add_button.clicked.connect(self._add_server)
-        layout.addWidget(self.add_button)
+        add_row = QHBoxLayout()
+        add_row.addWidget(self.add_button)
+        add_row.addStretch(1)
+        layout.addLayout(add_row)
 
         self.status_label = QLabel("준비됨")
-        self.status_label.setStyleSheet("color: #6B7280;")
+        self.status_label.setStyleSheet("color: #6B6860;")
         self.status_label.setWordWrap(True)
         layout.addWidget(self.status_label)
 

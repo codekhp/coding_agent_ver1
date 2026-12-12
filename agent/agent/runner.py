@@ -106,10 +106,27 @@ class AgentRunner(QObject):
             turn_start = len(session.messages)
             assistant_message = Message.assistant(text, list(calls.values()))
 
-            def rollback_tool_turn() -> None:
-                """도구 호출이 포함된 이번 턴을 세션에서 되돌린다."""
-                del session.messages[turn_start:]
-                del messages[1 + turn_start:]
+            def trim_pending_tool_calls() -> None:
+                """중단 시 결과가 없는 도구 호출만 잘라낸다.
+
+                이번 턴에서 이미 완료된 도구 호출과 결과 메시지는 세션에 그대로
+                남기고, 응답이 없는 호출(과 아직 실행되지 않은 호출)만 제거한다.
+                텍스트도 호출도 남지 않으면 빈 어시스턴트 메시지 자체를 지운다.
+                """
+                answered_ids = {
+                    message.tool_call_id
+                    for message in session.messages[turn_start + 1:]
+                    if message.role == "tool" and message.tool_call_id
+                }
+                kept_calls = [
+                    call
+                    for call in assistant_message.tool_calls
+                    if call.id and call.id in answered_ids
+                ]
+                assistant_message.tool_calls = kept_calls
+                if not kept_calls and not assistant_message.content.strip():
+                    del session.messages[turn_start:]
+                    del messages[1 + turn_start:]
                 if self.store is not None:
                     self.store.save(session)
 
@@ -124,14 +141,14 @@ class AgentRunner(QObject):
                 break
 
             if self._stop:
-                rollback_tool_turn()
+                trim_pending_tool_calls()
                 for call in active_calls:
                     self.tool_cancelled.emit(call.id, 0.0)
                 break
 
             for call in active_calls:
                 if self._stop:
-                    rollback_tool_turn()
+                    trim_pending_tool_calls()
                     self.tool_cancelled.emit(call.id, 0.0)
                     break
                 self.tool_started.emit(call.id, call.name, call.arguments)
@@ -147,7 +164,8 @@ class AgentRunner(QObject):
                     is_error = True
                 duration = time.perf_counter() - started_at
                 if result.startswith("[중단됨]"):
-                    rollback_tool_turn()
+                    self._stop = True
+                    trim_pending_tool_calls()
                     self.tool_cancelled.emit(call.id, duration)
                     break
                 result_message = Message.tool_result(result, call.id, call.name)

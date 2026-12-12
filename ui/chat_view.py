@@ -9,14 +9,16 @@ from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
-    QPlainTextEdit,
     QScrollArea,
     QTextEdit,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
+from ui.logo import StarburstLogo
 from ui.markdown import markdown_to_rich_text
+from ui.theme import COLOR
 
 
 def _mono_font() -> QFont:
@@ -33,7 +35,7 @@ class AssistantMessage(QWidget):
         super().__init__(parent)
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
-        self._layout.setSpacing(8)
+        self._layout.setSpacing(10)
         self._current_label: QLabel | None = None
         self._buffer = ""
         self._timer = QTimer(self)
@@ -53,9 +55,8 @@ class AssistantMessage(QWidget):
         label.setOpenExternalLinks(True)
         label.setMinimumHeight(24)
         label.setStyleSheet(
-            "background-color: #FFFFFF; border: 1px solid #C7D2FE; "
-            "border-radius: 12px; padding: 12px 16px; color: #1E293B; "
-            "font-size: 14px; line-height: 1.55;"
+            f"background: transparent; border: none; padding: 0; color: {COLOR['text']};"
+            " font-size: 14px;"
         )
         self._layout.addWidget(label)
         self._current_label = label
@@ -68,7 +69,7 @@ class AssistantMessage(QWidget):
         if self._current_label is None:
             self._new_label()
         assert self._current_label is not None
-        
+
         self._buffer += text
         self._render_pending = True
         if not self._timer.isActive():
@@ -115,40 +116,74 @@ class AssistantMessage(QWidget):
                 self._current_label.setText(markdown_to_rich_text(text))
 
 
-class ToolCallWidget(QWidget):
-    """도구 호출의 이름, 인자, 결과를 보여주는 위젯."""
+class ToolCallWidget(QFrame):
+    """도구 호출의 이름, 인자, 결과를 보여주는 접이식 카드."""
 
     def __init__(self, name: str, arguments: str = "", parent=None) -> None:
         super().__init__(parent)
+        self.setObjectName("toolCard")
         self._layout = QVBoxLayout(self)
-        self._layout.setContentsMargins(0, 0, 0, 0)
-        self._layout.setSpacing(6)
+        self._layout.setContentsMargins(12, 9, 12, 9)
+        self._layout.setSpacing(8)
 
-        self._title_text = f"도구 호출 · {name or '이름 없음'}"
+        header = QHBoxLayout()
+        header.setContentsMargins(0, 0, 0, 0)
+        header.setSpacing(8)
+
+        icon = QLabel("⚙")
+        icon.setStyleSheet(f"color: {COLOR['muted']}; font-size: 12px;")
+        header.addWidget(icon)
+
+        self._title_text = name or "이름 없음"
         title = QLabel(self._title_text)
-        title.setWordWrap(True)
-        title.setStyleSheet("font-size: 13px; font-weight: 700; color: #4338CA;")
-        self._title_label = title
-        self._layout.addWidget(title)
+        title.setStyleSheet(
+            f"color: {COLOR['text']}; font-size: 12px; font-weight: 600;"
+            " font-family: Consolas, 'Malgun Gothic', monospace;"
+        )
+        header.addWidget(title)
 
+        self._status_label = QLabel()
+        self._status_label.setStyleSheet(f"color: {COLOR['accent']}; font-size: 11px;")
+        header.addWidget(self._status_label)
+        header.addStretch(1)
+
+        self._toggle_button = QToolButton()
+        self._toggle_button.setText("▸")
+        self._toggle_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._toggle_button.setToolTip("도구 호출 세부 정보")
+        self._toggle_button.setStyleSheet(
+            "QToolButton { border: none; background: transparent; padding: 0 3px;"
+            f" color: {COLOR['muted']}; font-size: 12px; }}"
+            "QToolButton:hover { background: transparent;"
+            f" color: {COLOR['text_secondary']}; }}"
+        )
+        self._toggle_button.clicked.connect(self._toggle_details)
+        header.addWidget(self._toggle_button)
+        self._layout.addLayout(header)
+
+        self._details = QWidget()
+        details_layout = QVBoxLayout(self._details)
+        details_layout.setContentsMargins(0, 0, 0, 0)
+        details_layout.setSpacing(6)
         if arguments:
             args_label = QLabel(arguments)
             args_label.setWordWrap(True)
+            args_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             args_label.setStyleSheet(
                 "font-family: Consolas, monospace; font-size: 11px; "
-                "background-color: #EEF2FF; color: #3730A3; "
+                f"color: {COLOR['text_secondary']}; background-color: #F1EEE5; "
                 "border-radius: 6px; padding: 6px 8px;"
             )
-            self._layout.addWidget(args_label)
+            details_layout.addWidget(args_label)
 
         self.result_edit = QTextEdit()
+        self.result_edit.setObjectName("toolResult")
         self.result_edit.setReadOnly(True)
         self.result_edit.setFixedHeight(150)
         self.result_edit.setFont(_mono_font())
-        self.result_edit.setStyleSheet(
-            "QTextEdit { background-color: #F8FAFF; border: 1px solid #C7D2FE; color: #1E293B; }"
-        )
-        self._layout.addWidget(self.result_edit)
+        details_layout.addWidget(self.result_edit)
+        self._layout.addWidget(self._details)
+        self._details.setVisible(False)
 
         self._started_at = time.perf_counter()
         self._timer = QTimer(self)
@@ -167,51 +202,109 @@ class ToolCallWidget(QWidget):
 
     def _tick_running(self) -> None:
         elapsed = time.perf_counter() - self._started_at
-        self._title_label.setText(f"{self._title_text} · 실행 중 {self._format_duration(elapsed)}")
+        self._status_label.setText(f"실행 중 · {self._format_duration(elapsed)}")
 
     def _stop_timer(self) -> float:
         self._timer.stop()
         return time.perf_counter() - self._started_at
 
-    def _set_duration(self, duration: float | None) -> None:
-        if duration is None:
-            return
-        self._title_label.setText(f"{self._title_text} · {self._format_duration(duration)}")
+    def _toggle_details(self) -> None:
+        visible = not self._details.isVisible()
+        self._details.setVisible(visible)
+        self._toggle_button.setText("▾" if visible else "▸")
+
+    def _open_details(self) -> None:
+        self._details.setVisible(True)
+        self._toggle_button.setText("▾")
 
     def set_result(self, result: str, is_error: bool = False, duration: float | None = None) -> None:
         elapsed = self._stop_timer()
         self.result_edit.setPlainText(result)
-        self._set_duration(duration if duration is not None else elapsed)
+        seconds = duration if duration is not None else elapsed
         if is_error:
+            self._status_label.setText(f"오류 · {self._format_duration(seconds)}")
+            self._status_label.setStyleSheet(f"color: {COLOR['error']}; font-size: 11px;")
             self.result_edit.setStyleSheet(
-                "QTextEdit { background-color: #FFF1F2; border: 1px solid #FDA4AF; color: #881337; }"
+                "QTextEdit { background-color: #FBEFEA; border: 1px solid #EBC7B9;"
+                f" color: {COLOR['error']}; }}"
             )
+            self._open_details()
+        else:
+            self._status_label.setText(f"완료 · {self._format_duration(seconds)}")
+            self._status_label.setStyleSheet(f"color: {COLOR['muted']}; font-size: 11px;")
 
-    def set_cancelled(self, message: str = "[중단됨] 사용자가 실행을 중단했습니다.", duration: float | None = None) -> None:
+    def set_cancelled(
+        self, message: str = "[중단됨] 사용자가 실행을 중단했습니다.", duration: float | None = None
+    ) -> None:
         elapsed = self._stop_timer()
         self.result_edit.setPlainText(message)
-        self._set_duration(duration if duration is not None else elapsed)
-        self.result_edit.setStyleSheet(
-            "QTextEdit { background-color: #FFFBEB; border: 1px solid #FCD34D; color: #92400E; }"
-        )
+        seconds = duration if duration is not None else elapsed
+        self._status_label.setText(f"중단됨 · {self._format_duration(seconds)}")
+        self._status_label.setStyleSheet(f"color: {COLOR['error']}; font-size: 11px;")
+        self._open_details()
 
 
 class ChatView(QScrollArea):
-    """세션별 대화 표시 영역."""
+    """세션별 대화 표시 영역. 콘텐츠는 중앙 정렬된 단일 컬럼에 표시된다."""
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.setWidgetResizable(True)
         self.setFrameShape(QFrame.Shape.NoFrame)
+        self.viewport().setStyleSheet(f"background-color: {COLOR['bg']};")
         container = QWidget(self)
-        container.setStyleSheet("background-color: #F4F6FB;")
-        self._layout = QVBoxLayout(container)
+        container.setStyleSheet(f"background-color: {COLOR['bg']};")
+        outer = QHBoxLayout(container)
+        outer.setContentsMargins(24, 0, 24, 0)
+        outer.setSpacing(0)
+        outer.addStretch(1)
+        self._column = QWidget()
+        self._column.setMaximumWidth(780)
+        outer.addWidget(self._column, 10)
+        outer.addStretch(1)
+        self._layout = QVBoxLayout(self._column)
+        self._layout.setContentsMargins(0, 28, 0, 28)
         self._layout.setAlignment(Qt.AlignmentFlag.AlignTop)
-        self._layout.setSpacing(12)
+        self._layout.setSpacing(18)
         self.setWidget(container)
         self._current: AssistantMessage | None = None
+        self._welcome: QWidget | None = None
         self._follow_bottom = True
+        self._build_welcome()
         self._install_scroll_tracking()
+
+    def _build_welcome(self) -> None:
+        welcome = QWidget()
+        layout = QVBoxLayout(welcome)
+        layout.setContentsMargins(0, 56, 0, 0)
+        layout.setSpacing(14)
+        layout.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
+
+        logo = StarburstLogo(60)
+        layout.addWidget(logo, 0, Qt.AlignmentFlag.AlignHCenter)
+
+        greeting = QLabel("무엇을 도와드릴까요?")
+        greeting_font = QFont("Georgia")
+        greeting_font.setStyleHint(QFont.StyleHint.Serif)
+        greeting_font.setPixelSize(30)
+        greeting.setFont(greeting_font)
+        greeting.setStyleSheet(f"color: {COLOR['text']};")
+        layout.addWidget(greeting, 0, Qt.AlignmentFlag.AlignHCenter)
+
+        subtitle = QLabel("코드 작성, 디버깅, 파일 작업을 편하게 요청하세요.")
+        subtitle.setStyleSheet(f"color: {COLOR['muted']}; font-size: 13px;")
+        layout.addWidget(subtitle, 0, Qt.AlignmentFlag.AlignHCenter)
+
+        self._layout.addWidget(welcome)
+        self._welcome = welcome
+
+    def _hide_welcome(self) -> None:
+        if self._welcome is not None:
+            self._layout.removeWidget(self._welcome)
+            self._welcome.hide()
+            self._welcome.setParent(None)
+            self._welcome.deleteLater()
+            self._welcome = None
 
     def _scroll_to_bottom(self) -> None:
         if not self._follow_bottom:
@@ -260,6 +353,7 @@ class ChatView(QScrollArea):
     # ------------------------------------------------------------- public API
 
     def ensure_assistant(self) -> AssistantMessage:
+        self._hide_welcome()
         if self._current is None:
             self._current = AssistantMessage(self)
             self._layout.addWidget(self._current)
@@ -273,22 +367,27 @@ class ChatView(QScrollArea):
         self._current = None
 
     def append_user(self, text: str) -> None:
+        self._hide_welcome()
         bubble = QWidget()
         row = QHBoxLayout(bubble)
         row.setContentsMargins(0, 0, 0, 0)
+        row.addStretch(1)
         label = QLabel()
         label.setText(markdown_to_rich_text(text, variant="user"))
         label.setTextFormat(Qt.TextFormat.RichText)
         label.setWordWrap(True)
+        label.setMaximumWidth(620)
         label.setStyleSheet(
-            "background-color: #E0E7FF; color: #312E81; "
-            "border: 1px solid #818CF8; border-radius: 14px; padding: 10px 14px;"
+            f"background-color: {COLOR['user_bubble']}; color: {COLOR['text']}; "
+            "border: none; border-radius: 16px; padding: 10px 16px;"
+            " font-size: 14px;"
         )
         row.addWidget(label)
         self._layout.addWidget(bubble)
         self._scroll_to_bottom()
 
     def add_tool_widget(self, widget: QWidget) -> None:
+        self._hide_welcome()
         if self._current is not None:
             self._current.add_tool(widget)
         else:
@@ -296,31 +395,46 @@ class ChatView(QScrollArea):
         self._scroll_to_bottom()
 
     def remove_tool_widget(self, widget: QWidget | None) -> QWidget | None:
-        """도구 호출이 담긴 어시스턴트 채팅 전체를 화면에서 제거한다.
+        """중단된 도구 호출 카드 하나를 화면에서 제거한다.
 
-        위젯이 속한 AssistantMessage 컨테이너(텍스트+도구들)를 통째로 지운다.
-        위젯이 없으면 현재 스트리밍 컨테이너를 제거한다. 제거한 위젯을 반환한다.
+        같은 턴에서 이미 완료된 도구 카드와 텍스트는 그대로 남긴다. 카드를
+        제거한 뒤 어시스턴트 컨테이너에 남은 내용이 없으면 컨테이너도 함께
+        제거한다. 실제로 제거한 위젯(카드 또는 빈 컨테이너)을 반환한다.
         """
-        target: QWidget | None = widget
-        if target is not None and isinstance(target.parent(), AssistantMessage):
-            target = target.parent()
-        if target is None:
-            target = self._current
-        if target is None:
+        if widget is None:
             return None
-        if target is self._current:
+        owner = widget.parentWidget()
+        owner_layout = owner.layout() if owner is not None else None
+        if owner_layout is not None:
+            owner_layout.removeWidget(widget)
+        widget.hide()
+        widget.setParent(None)
+        widget.deleteLater()
+
+        if not isinstance(owner, AssistantMessage):
+            return widget
+        if owner_layout is not None and owner_layout.count():
+            return widget
+
+        if owner is self._current:
             self._current = None
-        owner = target.parentWidget()
-        layout = owner.layout() if owner is not None else None
-        if layout is not None:
-            layout.removeWidget(target)
-        target.deleteLater()
-        return target
+        container_owner = owner.parentWidget()
+        container_layout = container_owner.layout() if container_owner is not None else None
+        if container_layout is not None:
+            container_layout.removeWidget(owner)
+        owner.hide()
+        owner.setParent(None)
+        owner.deleteLater()
+        return owner
 
     def clear(self) -> None:
         while self._layout.count():
             item = self._layout.takeAt(0)
             widget = item.widget()
             if widget is not None:
+                widget.hide()
+                widget.setParent(None)
                 widget.deleteLater()
         self._current = None
+        self._welcome = None
+        self._build_welcome()

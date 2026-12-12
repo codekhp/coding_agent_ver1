@@ -10,18 +10,20 @@ from __future__ import annotations
 import threading
 from pathlib import Path
 
-from PyQt6.QtCore import Qt, QThread, pyqtSignal, pyqtSlot
+from PyQt6.QtCore import Qt, QThread, QTimer, pyqtSignal, pyqtSlot
+from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
     QComboBox,
     QDialog,
-    QDockWidget,
+    QFrame,
+    QGraphicsDropShadowEffect,
     QHBoxLayout,
-    QMainWindow,
     QLabel,
+    QMainWindow,
     QMessageBox,
     QInputDialog,
     QPlainTextEdit,
-    QPushButton,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -44,6 +46,7 @@ from ui.chat_view import AssistantMessage, ChatView, ToolCallWidget
 from ui.mcp_dialog import MCPDialog
 from ui.settings_dialog import SettingsDialog
 from ui.sidebar import Sidebar
+from ui.theme import COLOR
 
 
 class MainWindow(QMainWindow):
@@ -94,77 +97,173 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ UI
 
     def _build_ui(self) -> None:
-        central = QWidget(self)
-        layout = QVBoxLayout(central)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
+        self.setMinimumSize(900, 620)
 
-        topbar = QWidget()
-        top_row = QHBoxLayout(topbar)
-        top_row.setContentsMargins(16, 12, 16, 8)
+        central = QWidget(self)
+        root = QHBoxLayout(central)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+
+        self.sidebar = Sidebar(central)
+        root.addWidget(self.sidebar)
+
+        content = QWidget(central)
+        content_layout = QVBoxLayout(content)
+        content_layout.setContentsMargins(0, 0, 0, 0)
+        content_layout.setSpacing(0)
+
+        header = QWidget()
+        header.setFixedHeight(56)
+        header_row = QHBoxLayout(header)
+        header_row.setContentsMargins(10, 6, 14, 6)
+        header_row.setSpacing(4)
+
+        self.sidebar_toggle_button = QToolButton()
+        self.sidebar_toggle_button.setText("☰")
+        self.sidebar_toggle_button.setToolTip("사이드바 표시/숨기기")
+        self.sidebar_toggle_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.sidebar_toggle_button.setStyleSheet("font-size: 15px;")
+        self.sidebar_toggle_button.clicked.connect(self._toggle_sidebar)
+        header_row.addWidget(self.sidebar_toggle_button)
+
         self.session_title_label = QLabel(self.session.title or "새 대화")
-        self.session_title_label.setStyleSheet("font-size: 15px; font-weight: 600;")
-        top_row.addWidget(self.session_title_label)
-        top_row.addStretch(1)
-        approval_label = QLabel("실행 승인:")
-        approval_label.setStyleSheet("color: #6B7280;")
-        top_row.addWidget(approval_label)
+        self.session_title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.session_title_label.setStyleSheet(
+            f"font-size: 13px; font-weight: 600; color: {COLOR['text']};"
+        )
+        header_row.addWidget(self.session_title_label, 1)
+
+        self.status_label = QLabel("준비됨")
+        self.status_label.setStyleSheet(f"color: {COLOR['muted']}; font-size: 12px;")
+        header_row.addWidget(self.status_label)
+
         self.auto_approve_combo = QComboBox()
         self.auto_approve_combo.addItem("매번 묻기", False)
         self.auto_approve_combo.addItem("항상 자동 승인", True)
-        self.auto_approve_combo.setToolTip("셸 명령 실행 전 승인 방식입니다. '항상 자동 승인'이면 확인 없이 바로 실행됩니다.")
+        self.auto_approve_combo.setToolTip(
+            "셸 명령 실행 전 승인 방식입니다. '항상 자동 승인'이면 확인 없이 바로 실행됩니다."
+        )
         self.auto_approve_combo.setCurrentIndex(1 if self.config.shell_auto_approve else 0)
         self.auto_approve_combo.currentIndexChanged.connect(self._on_auto_approve_mode_changed)
-        top_row.addWidget(self.auto_approve_combo)
-        self.status_label = QLabel("준비됨")
-        self.status_label.setStyleSheet("color: #6B7280;")
-        top_row.addWidget(self.status_label)
-        self.stop_button = QPushButton("중단")
+        header_row.addWidget(self.auto_approve_combo)
+        combo_arrow = QLabel("▾")
+        combo_arrow.setStyleSheet(f"color: {COLOR['muted']}; font-size: 12px; padding-top: 2px;")
+        header_row.addWidget(combo_arrow)
+        header_row.addSpacing(4)
+
+        self.stop_button = QToolButton()
+        self.stop_button.setText("중단")
         self.stop_button.setEnabled(False)
         self.stop_button.clicked.connect(self._request_stop)
-        top_row.addWidget(self.stop_button)
-        self.mcp_button = QPushButton("MCP")
+        header_row.addWidget(self.stop_button)
+
+        self.mcp_button = QToolButton()
+        self.mcp_button.setText("MCP")
         self.mcp_button.setToolTip("MCP 서버 등록/실행/중단/재연결")
         self.mcp_button.clicked.connect(self._open_mcp_dialog)
-        top_row.addWidget(self.mcp_button)
-        self.settings_button = QPushButton("설정")
+        header_row.addWidget(self.mcp_button)
+
+        self.settings_button = QToolButton()
+        self.settings_button.setText("⚙")
+        self.settings_button.setToolTip("설정")
+        self.settings_button.setStyleSheet("font-size: 14px;")
         self.settings_button.clicked.connect(self._open_settings)
-        top_row.addWidget(self.settings_button)
-        layout.addWidget(topbar)
+        header_row.addWidget(self.settings_button)
+
+        content_layout.addWidget(header)
 
         self.chat = ChatView()
-        layout.addWidget(self.chat, 1)
+        content_layout.addWidget(self.chat, 1)
 
-        composer = QWidget()
-        composer_layout = QVBoxLayout(composer)
-        composer_layout.setContentsMargins(12, 6, 12, 12)
-        composer_layout.setSpacing(8)
+        composer_outer = QWidget()
+        composer_outer_layout = QHBoxLayout(composer_outer)
+        composer_outer_layout.setContentsMargins(24, 4, 24, 18)
+        composer_outer_layout.setSpacing(0)
+        composer_outer_layout.addStretch(1)
+
+        self.composer = QFrame()
+        self.composer.setObjectName("composer")
+        self.composer.setMaximumWidth(800)
+        shadow = QGraphicsDropShadowEffect(self.composer)
+        shadow.setBlurRadius(26)
+        shadow.setOffset(0, 6)
+        shadow.setColor(QColor(60, 50, 40, 26))
+        self.composer.setGraphicsEffect(shadow)
+        composer_layout = QVBoxLayout(self.composer)
+        composer_layout.setContentsMargins(16, 10, 12, 10)
+        composer_layout.setSpacing(0)
+
         self.prompt_edit = QPlainTextEdit()
+        self.prompt_edit.setObjectName("promptEdit")
         self.prompt_edit.setPlaceholderText(
-            "작업을 요청하세요. Enter로 전송, Alt/Shift/Ctrl+Enter로 줄바꿈합니다. "
-            "사이드바의 스킬을 더블클릭하면 프롬프트에 참조가 추가됩니다."
+            "무엇이든 물어보세요. 사이드바의 스킬을 더블클릭하면 프롬프트에 참조가 추가됩니다."
         )
-        self.prompt_edit.setFixedHeight(96)
-        self.prompt_edit.setStyleSheet("border: 1px solid #D0D5DD; border-radius: 10px; padding: 10px 12px;")
+        self.prompt_edit.setFixedHeight(46)
+        self.prompt_edit.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.prompt_edit.keyPressEvent = self._on_prompt_key_press  # type: ignore[method-assign]
-        send_row = QHBoxLayout()
-        send_row.addStretch(1)
-        self.send_button = QPushButton("보내기")
-        self.send_button.setMinimumWidth(96)
-        self.send_button.clicked.connect(self._send)
-        send_row.addWidget(self.send_button)
+        self.prompt_edit.textChanged.connect(self._adjust_prompt_height)
         composer_layout.addWidget(self.prompt_edit)
-        composer_layout.addLayout(send_row)
-        layout.addWidget(composer)
 
-        self.setCentralWidget(central)
-        self.sidebar = Sidebar(self)
-        sidebar_dock = QDockWidget("작업 공간", self)
-        sidebar_dock.setWidget(self.sidebar)
-        sidebar_dock.setAllowedAreas(
-            Qt.DockWidgetArea.LeftDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea
+        bottom_row = QHBoxLayout()
+        bottom_row.setContentsMargins(2, 0, 0, 0)
+        bottom_row.setSpacing(8)
+        hint = QLabel("Enter로 전송 · Shift+Enter로 줄바꿈")
+        hint.setStyleSheet(f"color: {COLOR['placeholder']}; font-size: 11px;")
+        bottom_row.addWidget(hint)
+        bottom_row.addStretch(1)
+
+        self.send_button = QToolButton()
+        self.send_button.setText("↑")
+        self.send_button.setToolTip("보내기")
+        self.send_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.send_button.setFixedSize(34, 34)
+        self.send_button.setStyleSheet(
+            "QToolButton { background-color: #D97757; color: #FFFFFF; border: none;"
+            " border-radius: 17px; font-size: 16px; font-weight: 700; padding: 0; }"
+            "QToolButton:hover { background-color: #C96744; }"
+            "QToolButton:pressed { background-color: #B95E3E; }"
+            "QToolButton:disabled { background-color: #E7C9BC; color: #FBF5F1; }"
         )
-        self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, sidebar_dock)
+        self.send_button.clicked.connect(self._send)
+        bottom_row.addWidget(self.send_button)
+        composer_layout.addLayout(bottom_row)
+
+        composer_outer_layout.addWidget(self.composer, 10)
+        composer_outer_layout.addStretch(1)
+        content_layout.addWidget(composer_outer)
+
+        root.addWidget(content, 1)
+        self.setCentralWidget(central)
+
+    def _toggle_sidebar(self) -> None:
+        self.sidebar.setVisible(not self.sidebar.isVisible())
+
+    def _adjust_prompt_height(self) -> None:
+        QTimer.singleShot(0, self._apply_prompt_height)
+
+    def _apply_prompt_height(self) -> None:
+        document = self.prompt_edit.document()
+        doc_layout = document.documentLayout()
+        content_height = sum(
+            doc_layout.blockBoundingRect(document.findBlockByNumber(index)).height()
+            for index in range(document.blockCount())
+        )
+        height = max(46, min(int(content_height) + 30, 200))
+        self.prompt_edit.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded
+            if int(content_height) + 30 > 200
+            else Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        if height != self.prompt_edit.height():
+            self.prompt_edit.setFixedHeight(height)
+            # 중첩 레이아웃이 즉시 높이 변화를 반영하도록 위로 올라가며 활성화한다.
+            node = self.composer
+            while node is not None:
+                node_layout = node.layout()
+                if node_layout is not None:
+                    node_layout.invalidate()
+                    node_layout.activate()
+                node = node.parentWidget()
 
     def _connect_sidebar(self) -> None:
         self.sidebar.sessionSelected.connect(self._on_session_selected)
@@ -331,7 +430,9 @@ class MainWindow(QMainWindow):
                     assistant = self.chat.ensure_assistant()
                     widget = ToolCallWidget(message.name or "도구", "")
                     assistant.add_tool(widget)
-                is_error = message.content.startswith(("오류:", "도구 실행 중 오류:", "[시간 초과]"))
+                is_error = message.content.startswith(
+                    ("오류:", "도구 실행 중 오류:", "[시간 초과]", "[중단됨]")
+                )
                 widget.set_result(message.content, is_error)
         self.chat.reset_assistant()
 
@@ -421,12 +522,13 @@ class MainWindow(QMainWindow):
     def _on_tool_cancelled(self, call_id: str, duration: float) -> None:
         widget = self._tool_widgets.pop(call_id, None)
         removed = self.chat.remove_tool_widget(widget)
-        if removed is not None:
-            if self._assistant is removed:
-                self._assistant = None
-            for other_id, other in list(self._tool_widgets.items()):
-                if other is removed or removed.isAncestorOf(other):
-                    del self._tool_widgets[other_id]
+        if removed is None:
+            return
+        if self._assistant is removed:
+            self._assistant = None
+        for other_id, other in list(self._tool_widgets.items()):
+            if other is removed or removed.isAncestorOf(other):
+                del self._tool_widgets[other_id]
 
     def _on_runner_error(self, message: str) -> None:
         self._set_status("오류 발생")
@@ -606,7 +708,10 @@ class MainWindow(QMainWindow):
 if __name__ == "__main__":
     from PyQt6.QtWidgets import QApplication
 
+    from ui.theme import apply_theme
+
     app = QApplication([])
+    apply_theme(app)
     window = MainWindow()
     window.show()
     raise SystemExit(app.exec())
