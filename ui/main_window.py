@@ -40,6 +40,7 @@ from agent.skills import Skill, load_skills
 from agent.tools.filesystem import create_filesystem_tools
 from agent.tools.registry import Tool, ToolRegistry
 from agent.tools.shell import ShellTool
+from agent.tools.mcp_servers import create_add_mcp_server_tool
 from agent.tools.skills import create_load_skill_tool, create_skill_creator_tool
 from ui.approval_dialog import ApprovalDialog
 from ui.chat_view import AssistantMessage, ChatView, ToolCallWidget
@@ -298,7 +299,7 @@ class MainWindow(QMainWindow):
 
     def _create_registry(self) -> ToolRegistry:
         registry = ToolRegistry()
-        for tool in create_filesystem_tools(self.workspace, self.config):
+        for tool in create_filesystem_tools(self.workspace, self.config, execution_root=self.app_root):
             registry.register(tool)
         skill_dirs = self._skill_dirs()
         registry.register(create_load_skill_tool(skill_dirs))
@@ -330,6 +331,12 @@ class MainWindow(QMainWindow):
                 handler=shell_tool,
             )
         )
+        registry.register(
+            create_add_mcp_server_tool(
+                lambda: getattr(self, "mcp", None),
+                on_changed=lambda: self.mcpReady.emit(),
+            )
+        )
         mcp = getattr(self, "mcp", None)
         if mcp is not None:
             mcp.register_tools(registry)
@@ -354,6 +361,7 @@ class MainWindow(QMainWindow):
             self.registry.schemas(),
             self._skills,
             mcp_servers,
+            execution_root=self.app_root,
         )
 
     def _start_mcp_servers(self) -> None:

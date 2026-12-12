@@ -14,14 +14,46 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config.json"
 
 
+def normalize_mcp_transport(value: Any) -> str:
+    text = str(value or "stdio").strip().lower().replace("-", "_")
+    if text in {"http", "streamable_http", "streamablehttp", "streamable"}:
+        return "streamable_http"
+    if text in {"stdio", "command", "process"}:
+        return "stdio"
+    return text
+
+
 @dataclass
 class MCPServerConfig:
-    command: str
+    command: str = ""
     args: list[str] = field(default_factory=list)
     env: dict[str, str] = field(default_factory=dict)
     cwd: str = ""
     enabled: bool = True
     description: str = ""
+    transport: str = "stdio"
+    url: str = ""
+    headers: dict[str, str] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        self.command = str(self.command or "")
+        self.args = [str(a) for a in (self.args or [])]
+        self.env = {str(k): str(v) for k, v in (self.env or {}).items()}
+        self.cwd = str(self.cwd or "")
+        self.enabled = bool(self.enabled)
+        self.description = str(self.description or "")
+        self.transport = normalize_mcp_transport(self.transport)
+        self.url = str(self.url or "").strip()
+        self.headers = {str(k): str(v) for k, v in (self.headers or {}).items()}
+
+    def is_usable(self) -> bool:
+        if not self.enabled:
+            return False
+        if self.transport == "streamable_http":
+            return self.url.startswith(("http://", "https://"))
+        if self.transport == "stdio":
+            return bool(self.command.strip())
+        return False
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "MCPServerConfig":
@@ -32,6 +64,9 @@ class MCPServerConfig:
             cwd=str(data.get("cwd") or ""),
             enabled=bool(data.get("enabled", True)),
             description=str(data.get("description", "")),
+            transport=normalize_mcp_transport(data.get("transport")),
+            url=str(data.get("url", "")),
+            headers={str(k): str(v) for k, v in (data.get("headers") or {}).items()},
         )
 
 
@@ -79,7 +114,7 @@ def _config_from_dict(raw: dict[str, Any]) -> Config:
         if key == "mcp_servers" and isinstance(value, dict):
             servers: dict[str, MCPServerConfig] = {}
             for name, entry in value.items():
-                if isinstance(entry, dict) and entry.get("command"):
+                if isinstance(entry, dict) and (entry.get("command") or entry.get("url")):
                     servers[str(name)] = MCPServerConfig.from_dict(entry)
             config.mcp_servers = servers
         elif key == "mcp_workspace_states" and isinstance(value, dict):

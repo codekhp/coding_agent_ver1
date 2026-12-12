@@ -132,6 +132,8 @@ class MCPDialog(QDialog):
 
         self.refresh()
         self._update_buttons()
+        if self._manager.config_changed_on_disk():
+            self._run_operation("reload")
 
     # ------------------------------------------------------------- helpers
 
@@ -271,8 +273,9 @@ class MCPDialog(QDialog):
         self.description_edit.clear()
         self.refresh()
         self._select_server(name)
-        self.status_label.setText(f"'{name}' 서버를 등록했습니다. 바로 시작합니다...")
-        self._run_operation("start")
+        self._notify_changed()
+        self.status_label.setText(f"'{name}' 서버를 등록했습니다. 설정을 다시 읽고 시작합니다...")
+        self._run_operation("add")
 
     def _run_operation(self, action: str) -> None:
         name = self._selected_name()
@@ -306,6 +309,28 @@ class MCPDialog(QDialog):
                     if summary["removed"]:
                         parts.append("삭제: " + ", ".join(summary["removed"]))
                     message = "설정 반영 완료: " + ("; ".join(parts) if parts else "변경 없음")
+                elif action == "add":
+                    on_disk = self._manager.config.load().mcp_servers
+                    summary = (
+                        self._manager.reload_from_config()
+                        if name in on_disk
+                        else {"added": [], "removed": [], "restarted": [], "updated": []}
+                    )
+                    ok = self._manager.start_server(name) if name in self._manager.servers else False
+                    parts = []
+                    if summary["added"]:
+                        parts.append("추가·실행: " + ", ".join(summary["added"]))
+                    if summary["restarted"]:
+                        parts.append("재연결: " + ", ".join(summary["restarted"]))
+                    if summary["updated"]:
+                        parts.append("설정 반영: " + ", ".join(summary["updated"]))
+                    if summary["removed"]:
+                        parts.append("삭제: " + ", ".join(summary["removed"]))
+                    reload_note = "; ".join(parts) if parts else "변경 없음"
+                    message = (
+                        f"'{name}' 서버를 등록했습니다. 설정 다시 읽기: {reload_note}. "
+                        + ("시작했습니다." if ok else "시작 실패 (상태 확인).")
+                    )
                 elif action == "start":
                     ok = self._manager.start_server(name)
                     message = f"'{name}' 서버를 시작했습니다." if ok else f"'{name}' 서버 시작 실패 (상태 확인)."

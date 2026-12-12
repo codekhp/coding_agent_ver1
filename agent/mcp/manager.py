@@ -9,10 +9,11 @@ from pathlib import Path
 from typing import Any
 
 from ..approvals import ApprovalService  # noqa: F401
-from ..config import PROJECT_ROOT, Config, MCPServerConfig
+from ..config import DEFAULT_CONFIG_PATH, PROJECT_ROOT, Config, MCPServerConfig, normalize_mcp_transport
 from ..tools.registry import Tool, ToolRegistry
 from ..workspace import workspace_key
 from .client import MCPClient, MCPError
+from .http_client import StreamableHTTPMCPClient
 
 log = logging.getLogger(__name__)
 
@@ -28,12 +29,15 @@ def _safe_tool_name(server: str, tool: str) -> str:
 
 def _configs_differ(a: MCPServerConfig, b: MCPServerConfig) -> bool:
     return (
-        a.command != b.command
+        a.transport != b.transport
+        or a.command != b.command
         or list(a.args) != list(b.args)
         or dict(a.env) != dict(b.env)
         or a.cwd != b.cwd
         or a.enabled != b.enabled
         or a.description != b.description
+        or a.url != b.url
+        or dict(a.headers) != dict(b.headers)
     )
 
 
@@ -68,11 +72,19 @@ def _resolve_app_args(args: list[str]) -> list[str]:
     return resolved
 
 
+def _config_file_signature(path: Path = DEFAULT_CONFIG_PATH) -> tuple[int, int] | None:
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    return (stat.st_mtime_ns, stat.st_size)
+
+
 class MCPServerState:
     def __init__(self, name: str, config: MCPServerConfig) -> None:
         self.name = name
         self.config = config
-        self.client: MCPClient | None = None
+        self.client: MCPClient | StreamableHTTPMCPClient | None = None
         self.tools: list[dict[str, Any]] = []
         self.resources: list[Any] = []
         self.prompts: list[dict[str, Any]] = []
@@ -90,6 +102,11 @@ class MCPServerState:
         return self.config.description
 
     def status(self) -> dict[str, Any]:
+        display_command = (
+            self.config.url
+            if self.config.transport == "streamable_http"
+            else f"{self.config.command} {' '.join(self.config.args)}".strip()
+        )
         return {
             "name": self.name,
             "state": self.state,
@@ -98,7 +115,9 @@ class MCPServerState:
             "connected": self.connected,
             "error": self.error,
             "description": self.config.description,
-            "command": f"{self.config.command} {' '.join(self.config.args)}".strip(),
+            "command": display_command,
+            "transport": self.config.transport,
+            "url": self.config.url,
         }
 
 
@@ -111,12 +130,13 @@ class MCPManager:
         self._lock = threading.RLock()
         self.servers: dict[str, MCPServerState] = {}
         for name, server_config in config.mcp_servers.items():
-            if server_config.enabled and server_config.command:
+            if server_config.is_usable():
                 state = MCPServerState(name, server_config)
                 state.connected = self._connected_setting(name)
                 if not state.connected:
                     state.state = "stopped"
                 self.servers[name] = state
+        self._config_signature = _config_file_signature()
 
     def bind_registry(self, registry: ToolRegistry) -> None:
         self.registry = registry
@@ -145,23 +165,29 @@ class MCPManager:
     def _start_one(self, state: MCPServerState) -> None:
         state.state = "starting"
         state.error = None
-        cwd_value = str(state.config.cwd or "").strip()
-        cwd = _resolve_app_path(cwd_value) if cwd_value else str(PROJECT_ROOT)
-        env = dict(state.config.env or {})
-        if self.workspace is not None:
-            # 에이전트 작업공간을 MCP 서버에 자동 전달한다.
-            # 서버별 전용 env(PYTHON_MCP_WORKSPACE 등)가 있으면 그쪽을 우선하고,
-            # 없으면 범용 MCP_WORKSPACE를 넣어 서버가 자기 위치가 아닌
-            # 현재 작업공간을 기준으로 동작하게 한다.
-            env.setdefault("MCP_WORKSPACE", str(self.workspace))
-            upper_name = state.name.upper()
-            env.setdefault(f"{upper_name}_MCP_WORKSPACE", str(self.workspace))
-        client = MCPClient(
-            command=_resolve_app_command(state.config.command),
-            args=_resolve_app_args(state.config.args),
-            env=env,
-            cwd=cwd,
-        )
+        if state.config.transport == "streamable_http":
+            client: MCPClient | StreamableHTTPMCPClient = StreamableHTTPMCPClient(
+                url=state.config.url,
+                headers=state.config.headers,
+            )
+        else:
+            cwd_value = str(state.config.cwd or "").strip()
+            cwd = _resolve_app_path(cwd_value) if cwd_value else str(PROJECT_ROOT)
+            env = dict(state.config.env or {})
+            if self.workspace is not None:
+                # 에이전트 작업공간을 MCP 서버에 자동 전달한다.
+                # 서버별 전용 env(PYTHON_MCP_WORKSPACE 등)가 있으면 그쪽을 우선하고,
+                # 없으면 범용 MCP_WORKSPACE를 넣어 서버가 자기 위치가 아닌
+                # 현재 작업공간을 기준으로 동작하게 한다.
+                env.setdefault("MCP_WORKSPACE", str(self.workspace))
+                upper_name = state.name.upper()
+                env.setdefault(f"{upper_name}_MCP_WORKSPACE", str(self.workspace))
+            client = MCPClient(
+                command=_resolve_app_command(state.config.command),
+                args=_resolve_app_args(state.config.args),
+                env=env,
+                cwd=cwd,
+            )
         try:
             client.start()
         except MCPError as exc:
@@ -217,7 +243,7 @@ class MCPManager:
             if registry.get(namespaced) is not None:
                 continue
 
-            def make_handler(server_name: str, original_name: str, client: MCPClient):
+            def make_handler(server_name: str, original_name: str, client: Any):
                 def handler(cancel_event: Any = None, **arguments: Any) -> str:
                     try:
                         return client.call_tool(original_name, arguments, cancel_event=cancel_event)
@@ -276,6 +302,7 @@ class MCPManager:
     def _save_config(self) -> None:
         try:
             self.config.save()
+            self._config_signature = _config_file_signature()
         except Exception as exc:  # 저장 실패가 실행을 막지 않는다.
             log.warning("MCP 설정 저장 실패: %s", exc)
 
@@ -286,8 +313,16 @@ class MCPManager:
         name = name.strip()
         if not name:
             raise ValueError("서버 이름이 비어 있습니다.")
-        if not server_config.command.strip():
-            raise ValueError("실행 명령이 비어 있습니다.")
+        transport = normalize_mcp_transport(server_config.transport)
+        server_config.transport = transport
+        if transport == "streamable_http":
+            if not server_config.url.startswith(("http://", "https://")):
+                raise ValueError("Streamable HTTP URL이 필요합니다.")
+        elif transport == "stdio":
+            if not server_config.command.strip():
+                raise ValueError("실행 명령이 비어 있습니다.")
+        else:
+            raise ValueError(f"지원하지 않는 MCP 전송 방식입니다: {transport}")
         with self._lock:
             if name in self.servers or name in self.config.mcp_servers:
                 raise ValueError(f"이미 등록된 MCP 서버입니다: {name}")
@@ -343,6 +378,14 @@ class MCPManager:
         self.stop_server(name)
         return self.start_server(name)
 
+    def config_changed_on_disk(self) -> bool:
+        return _config_file_signature() != getattr(self, "_config_signature", None)
+
+    def reload_if_changed(self):
+        if not self.config_changed_on_disk():
+            return None
+        return self.reload_from_config()
+
     def reload_from_config(self, path: Path | None = None) -> dict[str, list[str]]:
         """config.json을 다시 읽어 실행 중 서버 목록을 동기화한다.
 
@@ -356,7 +399,7 @@ class MCPManager:
             desired = {
                 name
                 for name, cfg in file_servers.items()
-                if cfg.enabled and cfg.command.strip()
+                if cfg.is_usable()
             }
             to_remove = tracked - desired
             to_add = desired - tracked

@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from ..config import Config  # noqa: F401  (설정 타입 참조용)
+from ..config import PROJECT_ROOT, Config  # noqa: F401  (설정 타입 참조용)
 from .registry import Tool
 
 SKIP_DIRS = {".git", ".hg", ".svn", "node_modules", "__pycache__", ".venv", "venv", "env", "dist", "build", ".mypy_cache", ".pytest_cache", ".ruff_cache"}
@@ -16,30 +16,46 @@ MAX_SEARCH_HITS = 60
 DEFAULT_READ_LINES = 400
 
 
-def safe_path(raw: str, workspace: Path) -> Path:
-    workspace = workspace.resolve()
+def _allowed_roots(workspace: Path, execution_root: Path | None = None) -> list[Path]:
+    roots = [Path(workspace).resolve()]
+    root = (Path(execution_root) if execution_root is not None else PROJECT_ROOT).resolve()
+    if root not in roots:
+        roots.append(root)
+    return roots
+
+
+def safe_path(raw: str, workspace: Path, execution_root: Path | None = None) -> Path:
+    roots = _allowed_roots(workspace, execution_root)
     candidate = Path(raw).expanduser()
     if not candidate.is_absolute():
-        candidate = workspace / candidate
+        candidate = roots[0] / candidate
     resolved = candidate.resolve()
-    try:
-        resolved.relative_to(workspace)
-    except ValueError:
-        raise ValueError(f"작업 공간({workspace}) 밖의 경로에는 접근할 수 없습니다: {raw}")
-    return resolved
+    for root in roots:
+        try:
+            resolved.relative_to(root)
+            return resolved
+        except ValueError:
+            continue
+    roots_text = ", ".join(str(root) for root in roots)
+    raise ValueError(f"허용된 루트({roots_text}) 밖의 경로에는 접근할 수 없습니다: {raw}")
 
 
 def _binary(data: bytes) -> bool:
     return b"\x00" in data[:1024]
 
 
-def create_filesystem_tools(workspace: Path, config: Config | None = None) -> list[Tool]:
+def create_filesystem_tools(
+    workspace: Path,
+    config: Config | None = None,
+    execution_root: Path | None = None,
+) -> list[Tool]:
     workspace = workspace.resolve()
+    execution_root = (Path(execution_root) if execution_root is not None else PROJECT_ROOT).resolve()
 
     def read_file(path: str, offset: int = 0, limit: int = DEFAULT_READ_LINES) -> str:
         """지정한 파일의 특정 줄 범위를 읽습니다. offset은 0부터 시작하는 줄 번호입니다."""
         try:
-            target = safe_path(path, workspace)
+            target = safe_path(path, workspace, execution_root)
         except ValueError as exc:
             return f"오류: {exc}"
         if not target.is_file():
@@ -65,7 +81,7 @@ def create_filesystem_tools(workspace: Path, config: Config | None = None) -> li
     def write_file(path: str, content: str) -> str:
         """파일을 생성하거나 전체 내용을 덮어씁니다. 디렉터리가 없으면 자동으로 생성합니다."""
         try:
-            target = safe_path(path, workspace)
+            target = safe_path(path, workspace, execution_root)
         except ValueError as exc:
             return f"오류: {exc}"
         try:
@@ -79,7 +95,7 @@ def create_filesystem_tools(workspace: Path, config: Config | None = None) -> li
     def list_directory(path: str = ".", depth: int = 2, cancel_event=None) -> str:
         """디렉터리 구조를 깊이 제한적으로 표시합니다. depth=1이면 바로 아래 항목만 나열합니다."""
         try:
-            target = safe_path(path, workspace)
+            target = safe_path(path, workspace, execution_root)
         except ValueError as exc:
             return f"오류: {exc}"
         if not target.is_dir():
@@ -116,7 +132,7 @@ def create_filesystem_tools(workspace: Path, config: Config | None = None) -> li
         if not query.strip():
             return "오류: 검색어가 비어 있습니다."
         try:
-            target = safe_path(path, workspace)
+            target = safe_path(path, workspace, execution_root)
         except ValueError as exc:
             return f"오류: {exc}"
         if target.is_file() and not target.is_dir() and glob != "*":
@@ -179,7 +195,7 @@ def create_filesystem_tools(workspace: Path, config: Config | None = None) -> li
             parameters={
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string", "description": "작업 공간 기준 파일 경로"},
+                    "path": {"type": "string", "description": "작업 공간 기준 상대 경로 또는 작업 공간/실행 공간 아래의 절대 경로"},
                     "offset": {"type": "integer", "description": "0부터 시작하는 시작 줄 번호 (기본 0)"},
                     "limit": {"type": "integer", "description": "읽을 줄 수 (기본 400, 최대 2000)"},
                 },
@@ -193,7 +209,7 @@ def create_filesystem_tools(workspace: Path, config: Config | None = None) -> li
             parameters={
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string", "description": "작업 공간 기준 파일 경로"},
+                    "path": {"type": "string", "description": "작업 공간 기준 상대 경로 또는 작업 공간/실행 공간 아래의 절대 경로"},
                     "content": {"type": "string", "description": "파일 전체 내용"},
                 },
                 "required": ["path", "content"],
@@ -206,7 +222,7 @@ def create_filesystem_tools(workspace: Path, config: Config | None = None) -> li
             parameters={
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string", "description": "작업 공간 기준 디렉터리 경로 (기본 '.')"},
+                    "path": {"type": "string", "description": "작업 공간 기준 상대 경로 또는 작업 공간/실행 공간 아래의 절대 경로 (기본 '.')"},
                     "depth": {"type": "integer", "description": "표시 깊이 (기본 2)"},
                 },
                 "required": [],
@@ -215,12 +231,12 @@ def create_filesystem_tools(workspace: Path, config: Config | None = None) -> li
         ),
         Tool(
             name="search_text",
-            description="텍스트 파일 내용을 정규식 또는 일반 문자열로 검색합니다. 반환되는 파일 경로는 작업 공간 기준 상대 경로입니다.",
+            description="텍스트 파일 내용을 정규식 또는 일반 문자열로 검색합니다. 반환되는 파일 경로는 작업 공간 기준 상대 경로이며, 실행 공간이면 절대 경로를 반환합니다.",
             parameters={
                 "type": "object",
                 "properties": {
                     "query": {"type": "string", "description": "검색할 문자열 또는 정규식"},
-                    "path": {"type": "string", "description": "검색할 디렉터리 또는 파일 (기본 '.')"},
+                    "path": {"type": "string", "description": "작업 공간 기준 상대 경로 또는 작업 공간/실행 공간 아래의 절대 경로 (기본 '.')"},
                     "glob": {"type": "string", "description": "파일 이름 패턴 (예: '*.py', 기본 '*')"},
                 },
                 "required": ["query"],

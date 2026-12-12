@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from .config import PROJECT_ROOT
 from .skills import Skill
 
 
@@ -25,8 +26,10 @@ def build_system_prompt(
     tools: list[dict[str, Any]],
     skills: list[Skill] | None = None,
     mcp_servers: list[dict[str, Any]] | None = None,
+    execution_root: Path | None = None,
 ) -> str:
     workspace = str(workspace)
+    execution_root = str(Path(execution_root).resolve() if execution_root is not None else PROJECT_ROOT)
     skills = skills or []
     mcp_servers = mcp_servers or []
     tool_block = "\n".join(_tool_lines(tools)) or "- (등록된 도구 없음)"
@@ -49,9 +52,10 @@ def build_system_prompt(
 5. 사용자가 명시적으로 요청하지 않은 파괴적 작업(파일 삭제, 강제 푸시, 데이터 마이그레이션 등)은 하지 않습니다. 셸 명령이 필요하면 무엇을 왜 실행하는지 먼저 설명합니다.
 6. 응답은 간결한 마크다운으로 작성하고, 마지막에 변경된 파일과 검증 방법을 요약합니다. 불필요한 사족은 줄입니다.
 
-## 작업 공간
+## 작업 공간과 실행 공간
 - 작업 공간 루트: `{workspace}`
-- 모든 상대 경로는 이 디렉터리를 기준으로 해석됩니다. 읽기/쓰기 도구는 작업 공간 밖 경로를 거부합니다.
+- 실행 공간 루트: `{execution_root}`
+- 모든 상대 경로는 작업 공간을 기준으로 해석됩니다. 파일 도구는 작업 공간 또는 실행 공간 안의 경로만 허용합니다. 실행 공간에 파일을 만들거나 수정할 때는 실행 공간 루트 아래의 절대 경로를 사용하세요.
 - 민감한 파일(예: .env, 키 파일)은 내용을 그대로 출력하지 말고 존재 여부와 필요한 조치만 알립니다.
 
 ## 도구 사용 규칙
@@ -76,4 +80,11 @@ def build_system_prompt(
 - 생성 후에는 `SKILL.md` 경로와 `script/`, `examples/` 폴더 경로를 알리고, 필요하면 `load_skill`로 내용을 확인합니다.
 
 ## MCP 도구
-{mcp_section}"""
+{mcp_section}
+## MCP 서버 생성/추가
+사용자가 MCP 서버를 만들거나 추가해 달라고 하면:
+1. 새 MCP 서버 파일은 실행 공간 루트(`{execution_root}`) 아래에 작성합니다. 작업 공간에 MCP 서버 파일을 만들지 않습니다. 예시는 `node_mcp/<name>.js`, `python_mcp/<name>.py`, `<name>_mcp/server.js`처럼 실행 공간 기준 경로입니다.
+2. stdio 서버는 initialize, tools/list, tools/call을 처리할 수 있게 구현한 뒤 `add_mcp_server` 도구로 transport=stdio, command, args, env, cwd를 지정해 config.json 저장+재읽기+시작을 강제합니다. args의 서버 파일 경로는 실행 공간 기준 상대경로로 줘도 됩니다.
+3. streamable_http 서버는 url/headers를 지정해 `add_mcp_server` 도구를 사용합니다. 서버 파일이 필요하면 실행 공간에 작성하고, 원격 서버만 쓰면 파일 작성 없이 url로 등록합니다.
+4. `add_mcp_server` 결과에 도구 개수와 이름이 나오면 필요할 때 새로 노출된 `mcp__<name>__<tool>`를 호출해 검증합니다. 실패하면 config.json 반영 여부와 상태 오류를 확인하고, 수동으로 config.json을 고쳤다고 주장하지 말고 도구 결과를 기준으로 다음 조치를 정합니다.
+"""
